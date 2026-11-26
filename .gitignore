@@ -1,0 +1,9 @@
+.superpowers/
+.playwright-mcp/
+target/
+node_modules/
+dist/
+*.db
+*.db-*
+.DS_Store
+/data/
