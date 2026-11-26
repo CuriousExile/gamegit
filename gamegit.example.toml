@@ -1,0 +1,9 @@
+# Gamegit server configuration
+listen = "127.0.0.1:3000"
+public_url = "http://127.0.0.1:3000"
+data_dir = "./data"
+database_url = "postgres://localhost/gamegit"
+# "git-binary" delegates to the installed git; "native" uses the built-in implementation
+git_mode = "git-binary"
+# session_ttl_hours = 168
+# web_dir = "./web/dist"   # serve UI from disk instead of the embedded build
