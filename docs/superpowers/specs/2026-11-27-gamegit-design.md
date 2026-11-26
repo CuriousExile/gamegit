@@ -68,7 +68,7 @@ The **core** is not the gamification itself but:
 Frontend: `web/` (Vite + React + TypeScript). Built assets are embedded into the server binary (rust-embed) so a deployment is one binary + data dir + config file.
 
 ### Storage (user decision)
-**PostgreSQL** via sqlx with compile-checked queries and embedded migrations. Ledger and score writes use transactions with `SERIALIZABLE`/row locks where balances are touched. Dev/test: local PostgreSQL; integration tests create an isolated database per test. Git repositories live as bare repos on disk (`data/repos/<id>.git`), identical layout in both git modes so a deployment can switch modes.
+**PostgreSQL** via sqlx (runtime-checked queries, so builds need no database) with embedded migrations. Ledger and score writes use transactions with `SERIALIZABLE`/row locks where balances are touched. Dev/test: local PostgreSQL; integration tests create an isolated database per test. Git repositories live as bare repos on disk (`data/repos/<id>.git`), identical layout in both git modes so a deployment can switch modes.
 
 ## 4. Git
 
