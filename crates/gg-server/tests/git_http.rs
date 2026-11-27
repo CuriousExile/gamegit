@@ -1,6 +1,7 @@
 mod common;
 
 use common::*;
+use gg_server::config::GitMode;
 use gg_store::Role;
 use sqlx::PgPool;
 
@@ -11,7 +12,7 @@ async fn ref_update_count(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn push_then_clone_roundtrip(pool: PgPool) {
     let s = TestServer::start(pool.clone()).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -42,8 +43,9 @@ async fn push_then_clone_roundtrip(pool: PgPool) {
     assert_eq!(cloned.trim(), head);
     assert_eq!(ref_update_count(&pool).await, 1);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn clone_protocol_v2(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -92,8 +94,9 @@ async fn clone_protocol_v2(pool: PgPool) {
         );
     }
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn clone_with_gzip_request_body(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -151,8 +154,9 @@ async fn clone_with_gzip_request_body(pool: PgPool) {
     .await;
     assert_eq!(refs.lines().count(), 301);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn push_with_token_works(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let (token, hash) = gg_server::auth::new_token();
@@ -185,8 +189,9 @@ async fn push_with_token_works(pool: PgPool) {
     .await;
     assert!(!bad.ok);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn missing_credentials_get_401_with_basic_challenge(pool: PgPool) {
     let s = TestServer::start(pool).await;
     for path in [
@@ -211,8 +216,9 @@ async fn missing_credentials_get_401_with_basic_challenge(pool: PgPool) {
         .unwrap();
     assert_eq!(resp.status(), 401);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn non_member_gets_404(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let resp = reqwest::Client::new()
@@ -226,8 +232,9 @@ async fn non_member_gets_404(pool: PgPool) {
         .unwrap();
     assert_eq!(resp.status(), 404);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn reporter_cannot_push_403(pool: PgPool) {
     let s = TestServer::start(pool).await;
     s.add_member(&s.bob, Role::Reporter).await;
@@ -259,8 +266,9 @@ async fn reporter_cannot_push_403(pool: PgPool) {
         .unwrap();
     assert_eq!(push.status(), 403);
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn v2_advertisement_has_no_service_preamble(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let resp = reqwest::Client::new()
@@ -277,8 +285,9 @@ async fn v2_advertisement_has_no_service_preamble(pool: PgPool) {
     let body = resp.text().await.unwrap();
     assert!(body.starts_with("000eversion 2\n"), "{body}");
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn serve_streams_large_push(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let tmp = tempfile::tempdir().unwrap();
@@ -322,8 +331,9 @@ async fn serve_streams_large_push(pool: PgPool) {
         .unwrap();
     assert_eq!(refs[0].oid.to_string(), head.trim());
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn explicit_gzip_upload_pack_request(pool: PgPool) {
     use tokio::io::AsyncWriteExt;
     let s = TestServer::start(pool).await;
@@ -369,8 +379,9 @@ async fn explicit_gzip_upload_pack_request(pool: PgPool) {
         String::from_utf8_lossy(&body[..body.len().min(200)])
     );
 }
+}
 
-#[sqlx::test(migrations = "../gg-store/migrations")]
+both_backends! {
 async fn concurrent_pushes_credit_each_pusher_only_with_own_refs(pool: PgPool) {
     let s = TestServer::start(pool.clone()).await;
     s.add_member(&s.bob, Role::Developer).await;
@@ -413,4 +424,156 @@ async fn concurrent_pushes_credit_each_pusher_only_with_own_refs(pool: PgPool) {
             ("bob".into(), "refs/heads/bob".into())
         ]
     );
+}
+}
+
+// ---- Conformance scenarios (spec §4.1), each run against both backends ----
+
+/// Pushes `main` of a fresh work repo; returns (tmp, work dir, url).
+async fn pushed(s: &TestServer) -> (tempfile::TempDir, std::path::PathBuf, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = tmp.path().join("work");
+    work_repo(&work).await;
+    let url = s.url("alice", ALICE_PW, "guild/castle.git");
+    git_ok(&work, &["push", "-q", &url, "main"]).await;
+    (tmp, work, url)
+}
+
+async fn commit_file(dir: &std::path::Path, name: &str, content: &str) -> String {
+    std::fs::write(dir.join(name), content).unwrap();
+    git_ok(dir, &["add", "-A"]).await;
+    git_ok(dir, &["commit", "-q", "-m", name]).await;
+    git_ok(dir, &["rev-parse", "HEAD"]).await.trim().to_string()
+}
+
+both_backends! {
+async fn fetch_incremental(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (tmp, work, url) = pushed(&s).await;
+    git_ok(tmp.path(), &["clone", "-q", &url, "copy"]).await;
+    let next = commit_file(&work, "more.txt", "more\n").await;
+    git_ok(&work, &["push", "-q", &url, "main"]).await;
+    let copy = tmp.path().join("copy");
+    git_ok(&copy, &["fetch", "-q", "origin"]).await;
+    assert_eq!(git_ok(&copy, &["rev-parse", "origin/main"]).await.trim(), next);
+    git_ok(&copy, &["fsck", "--strict"]).await;
+}
+}
+
+both_backends! {
+async fn force_push_rewrites_branch(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_tmp, work, url) = pushed(&s).await;
+    commit_file(&work, "a.txt", "a\n").await;
+    git_ok(&work, &["push", "-q", &url, "main"]).await;
+    git_ok(&work, &["reset", "-q", "--hard", "HEAD~1"]).await;
+    let rewritten = commit_file(&work, "b.txt", "b\n").await;
+    assert!(!git(&work, &["push", "-q", &url, "main"]).await.ok, "non-fast-forward must be refused without --force");
+    git_ok(&work, &["push", "-q", "--force", &url, "main"]).await;
+    let remote = git_ok(&work, &["ls-remote", &url, "refs/heads/main"]).await;
+    assert!(remote.starts_with(&rewritten), "{remote}");
+}
+}
+
+both_backends! {
+async fn delete_branch_by_push(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_tmp, work, url) = pushed(&s).await;
+    git_ok(&work, &["push", "-q", &url, "main:refs/heads/topic"]).await;
+    assert!(git_ok(&work, &["ls-remote", &url]).await.contains("refs/heads/topic"));
+    git_ok(&work, &["push", "-q", &url, "--delete", "topic"]).await;
+    assert!(!git_ok(&work, &["ls-remote", &url]).await.contains("refs/heads/topic"));
+}
+}
+
+both_backends! {
+async fn annotated_tags_clone_and_peel(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (tmp, work, url) = pushed(&s).await;
+    git_ok(&work, &["tag", "-a", "v1.0", "-m", "first release"]).await;
+    git_ok(&work, &["tag", "light"]).await;
+    git_ok(&work, &["push", "-q", &url, "--tags"]).await;
+    let ls = git_ok(&work, &["ls-remote", &url]).await;
+    assert!(ls.contains("refs/tags/v1.0^{}"), "{ls}");
+    git_ok(tmp.path(), &["clone", "-q", &url, "copy"]).await;
+    let copy = tmp.path().join("copy");
+    assert_eq!(git_ok(&copy, &["cat-file", "-t", "v1.0"]).await.trim(), "tag");
+    assert_eq!(git_ok(&copy, &["tag"]).await.trim(), "light\nv1.0");
+}
+}
+
+both_backends! {
+async fn shallow_clone_then_deepen(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (tmp, work, url) = pushed(&s).await;
+    for i in 0..4 {
+        commit_file(&work, &format!("f{i}.txt"), &format!("{i}\n")).await;
+    }
+    git_ok(&work, &["push", "-q", &url, "main"]).await;
+    git_ok(tmp.path(), &["clone", "-q", "--depth", "1", &url, "copy"]).await;
+    let copy = tmp.path().join("copy");
+    assert_eq!(git_ok(&copy, &["rev-list", "--count", "HEAD"]).await.trim(), "1");
+    git_ok(&copy, &["fetch", "-q", "--depth", "3", "origin"]).await;
+    assert_eq!(git_ok(&copy, &["rev-list", "--count", "origin/main"]).await.trim(), "3");
+    git_ok(&copy, &["fetch", "-q", "--unshallow", "origin"]).await;
+    assert_eq!(git_ok(&copy, &["rev-list", "--count", "origin/main"]).await.trim(), "5");
+}
+}
+
+both_backends! {
+async fn atomic_push(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_tmp, work, url) = pushed(&s).await;
+    git_ok(&work, &["branch", "a"]).await;
+    git_ok(&work, &["branch", "b"]).await;
+    git_ok(&work, &["push", "-q", "--atomic", &url, "a", "b"]).await;
+    let ls = git_ok(&work, &["ls-remote", &url]).await;
+    assert!(ls.contains("refs/heads/a") && ls.contains("refs/heads/b"), "{ls}");
+}
+}
+
+both_backends! {
+async fn concurrent_pushes_same_ref_one_wins(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (tmp, _work, url) = pushed(&s).await;
+    git_ok(tmp.path(), &["clone", "-q", &url, "x"]).await;
+    git_ok(tmp.path(), &["clone", "-q", &url, "y"]).await;
+    let (x, y) = (tmp.path().join("x"), tmp.path().join("y"));
+    let cx = commit_file(&x, "x.txt", "x\n").await;
+    let cy = commit_file(&y, "y.txt", "y\n").await;
+    let (ax, ay) = (["push", "-q", url.as_str(), "main"], ["push", "-q", url.as_str(), "main"]);
+    let (rx, ry) = tokio::join!(git(&x, &ax), git(&y, &ay));
+    assert!(rx.ok ^ ry.ok, "exactly one push wins: {} / {}", rx.stderr, ry.stderr);
+    let remote = git_ok(&x, &["ls-remote", &url, "refs/heads/main"]).await;
+    let winner = if rx.ok { &cx } else { &cy };
+    assert!(remote.starts_with(winner.as_str()), "{remote}");
+}
+}
+
+// ---- Both modes serve the same data directory ----
+
+async fn switch_backends(pool: PgPool, first: GitMode, second: GitMode) {
+    let s = with_mode(first, TestServer::start(pool)).await;
+    let (tmp, work, url) = pushed(&s).await;
+    git_ok(&work, &["tag", "-a", "v1", "-m", "t"]).await;
+    git_ok(&work, &["push", "-q", &url, "--tags"]).await;
+    let other = s.twin(second).await;
+    let url2 = s.url_at(&other, "alice", ALICE_PW, "guild/castle.git");
+    git_ok(tmp.path(), &["clone", "-q", &url2, "copy"]).await;
+    let copy = tmp.path().join("copy");
+    let next = commit_file(&copy, "z.txt", "z\n").await;
+    git_ok(&copy, &["push", "-q", &url2, "main"]).await;
+    git_ok(&work, &["pull", "-q", &url, "main"]).await;
+    assert_eq!(git_ok(&work, &["rev-parse", "HEAD"]).await.trim(), next);
+    git_ok(&s.repo_path(), &["fsck", "--strict"]).await;
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn native_serves_repo_written_by_git_binary(pool: PgPool) {
+    switch_backends(pool, GitMode::GitBinary, GitMode::Native).await;
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn git_binary_serves_repo_written_natively(pool: PgPool) {
+    switch_backends(pool, GitMode::Native, GitMode::GitBinary).await;
 }

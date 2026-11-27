@@ -51,9 +51,7 @@ impl AppState {
 pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     let git: Arc<dyn GitBackend> = match cfg.git_mode {
         GitMode::GitBinary => Arc::new(gg_gitcli::GitCliBackend::new()?),
-        GitMode::Native => {
-            anyhow::bail!("native git mode arrives in milestone 3; use git_mode = \"git-binary\"")
-        }
+        GitMode::Native => Arc::new(gg_git::NativeBackend),
     };
     let store = Store::connect(&cfg.database_url).await?;
     store.migrate().await?;

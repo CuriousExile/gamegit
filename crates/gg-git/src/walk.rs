@@ -131,7 +131,11 @@ pub fn objects_to_send(
         let has = have_commits.contains(&c);
         if has && !client_shallow.contains(&c) {
             boundary.insert(c);
-            continue;
+            // Without a depth request the client's history below is complete. With one
+            // (deepen / unshallow), walk on through it toward its shallow boundary.
+            if shallow.depth.is_none() || client_shallow.is_empty() {
+                continue;
+            }
         }
         let (_, data) = read(odb, &c)?;
         let commit = parse_commit(&data)?;
@@ -140,7 +144,7 @@ pub fn objects_to_send(
         }
         let at_limit = shallow.depth.is_some_and(|limit| d >= limit);
         if at_limit {
-            if !commit.parents.is_empty() && !client_shallow.contains(&c) {
+            if !has && !commit.parents.is_empty() && !client_shallow.contains(&c) {
                 out.new_shallow.push(c);
             }
             continue;
@@ -296,5 +300,26 @@ mod tests {
         assert!(commits.contains(&main[3]) && commits.contains(&main[2]));
         assert_eq!(r.new_shallow, vec![main[2]]);
         assert_eq!(r.new_unshallow, vec![main[4]]);
+    }
+
+    #[test]
+    fn unshallow_walks_through_commits_the_client_has() {
+        let (_tmp, repo, main, _topic) = setup();
+        // Client has main[2..=4] with main[2] shallow; it asks for "infinite" depth.
+        let spec = ShallowSpec {
+            depth: Some(0x7fff_ffff),
+            client_shallow: vec![main[2]],
+        };
+        let r =
+            objects_to_send(&repo.odb, &[main[4]], &[main[4], main[3], main[2]], &spec).unwrap();
+        let commits: Vec<ObjectId> = r
+            .objects
+            .iter()
+            .filter(|(_, k)| *k == ObjectKind::Commit)
+            .map(|(o, _)| *o)
+            .collect();
+        assert_eq!(commits, vec![main[1], main[0]]);
+        assert_eq!(r.new_unshallow, vec![main[2]]);
+        assert!(r.new_shallow.is_empty());
     }
 }
