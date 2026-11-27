@@ -528,6 +528,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gg-gitcli"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "gg-backend",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "gg-server"
 version = "0.1.0"
 dependencies = [
