@@ -369,3 +369,48 @@ async fn explicit_gzip_upload_pack_request(pool: PgPool) {
         String::from_utf8_lossy(&body[..body.len().min(200)])
     );
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn concurrent_pushes_credit_each_pusher_only_with_own_refs(pool: PgPool) {
+    let s = TestServer::start(pool.clone()).await;
+    s.add_member(&s.bob, Role::Developer).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut dirs = vec![];
+    for who in ["alice", "bob"] {
+        let w = tmp.path().join(who);
+        work_repo(&w).await;
+        let mut x: u64 = if who == "alice" { 7 } else { 11 };
+        let mut big = vec![0u8; 8 * 1024 * 1024];
+        for c in big.chunks_mut(8) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            c.copy_from_slice(&x.to_le_bytes()[..c.len()]);
+        }
+        std::fs::write(w.join("blob.bin"), &big).unwrap();
+        git_ok(&w, &["add", "."]).await;
+        git_ok(&w, &["commit", "-q", "-m", who]).await;
+        dirs.push(w);
+    }
+    let a = s.url("alice", ALICE_PW, "guild/castle.git");
+    let b = s.url("bob", BOB_PW, "guild/castle.git");
+    let args_a = ["push", "-q", a.as_str(), "main:refs/heads/alice"];
+    let args_b = ["push", "-q", b.as_str(), "main:refs/heads/bob"];
+    let (ra, rb) = tokio::join!(git(&dirs[0], &args_a), git(&dirs[1], &args_b));
+    assert!(ra.ok && rb.ok, "{} {}", ra.stderr, rb.stderr);
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT u.username, r.ref_name FROM ref_updates r JOIN users u ON u.id = r.user_id ORDER BY r.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut rows = rows;
+    rows.sort();
+    assert_eq!(
+        rows,
+        vec![
+            ("alice".into(), "refs/heads/alice".into()),
+            ("bob".into(), "refs/heads/bob".into())
+        ]
+    );
+}

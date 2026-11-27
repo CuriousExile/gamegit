@@ -51,12 +51,10 @@ pub async fn serve(State(st): State<AppState>, method: Method, uri: Uri) -> Resp
             )
                 .into_response();
         }
-        // Asset-like paths (with an extension) are real 404s, not client routes.
-        if path
-            .rsplit('/')
-            .next()
-            .is_some_and(|last| last.contains('.'))
-        {
+        // Bundle assets and root files (favicon.ico, robots.txt) are real 404s; everything else
+        // — including client routes with dots like /p/game.engine — falls back to index.html.
+        let is_root_file = !path.contains('/') && path.contains('.');
+        if path.starts_with("assets/") || is_root_file {
             return StatusCode::NOT_FOUND.into_response();
         }
     }

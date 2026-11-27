@@ -12,6 +12,9 @@ pub struct AppState {
     pub store: Store,
     pub git: Arc<dyn GitBackend>,
     pub config: Arc<Config>,
+    /// One lock per repository: pushes are serialized so ref changes are attributed exactly.
+    pub push_locks:
+        Arc<std::sync::Mutex<std::collections::HashMap<i64, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl AppState {
@@ -22,7 +25,17 @@ impl AppState {
             store,
             git,
             config: Arc::new(config),
+            push_locks: Default::default(),
         })
+    }
+
+    pub fn push_lock(&self, repo_id: i64) -> Arc<tokio::sync::Mutex<()>> {
+        self.push_locks
+            .lock()
+            .expect("push lock map")
+            .entry(repo_id)
+            .or_default()
+            .clone()
     }
 
     /// On-disk location of a repository. Always id-based, never derived from user input.

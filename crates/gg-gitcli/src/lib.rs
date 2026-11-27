@@ -84,6 +84,12 @@ fn svc_cmd(svc: Service) -> &'static str {
 #[async_trait::async_trait]
 impl GitBackend for GitCliBackend {
     async fn init_bare(&self, repo: &Path, default_branch: &str) -> Result<(), GitError> {
+        if repo.exists() {
+            return Err(GitError::Process(format!(
+                "repository path {} already exists",
+                repo.display()
+            )));
+        }
         let mut c = self.cmd(None);
         c.arg("init")
             .arg("--quiet")

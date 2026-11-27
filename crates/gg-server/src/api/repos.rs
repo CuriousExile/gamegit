@@ -70,9 +70,15 @@ pub async fn create(
     let (p, role) = project_access(&st, &u, &slug).await?;
     require(role, Role::Maintainer)?;
     let r = st.store.create_repo(p.id, &req.name).await?;
-    st.git
+    if let Err(e) = st
+        .git
         .init_bare(&st.repo_dir(r.id), &r.default_branch)
-        .await?;
+        .await
+    {
+        // Never leave a database row without its repository (or adopt a stale directory).
+        st.store.delete_repo(r.id).await?;
+        return Err(e.into());
+    }
     Ok((StatusCode::CREATED, Json(dto(&st, &p.slug, r))))
 }
 

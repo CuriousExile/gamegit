@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { api } from '../api';
+import { copyText, selectContents } from '../clipboard';
 import { Button } from '../ui/Button';
 import { Frame } from '../ui/Frame';
 import { Ribbon } from '../ui/Ribbon';
@@ -10,14 +11,19 @@ import { Tooltip } from '../ui/Tooltip';
 export function RepoPage() {
   const { slug = '', name = '' } = useParams();
   const q = useQuery({ queryKey: ['repo', slug, name], queryFn: () => api.repo(slug, name) });
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const cloneRef = useRef<HTMLPreElement>(null);
   if (q.error) return <p className="on-stone" role="alert">Repository not found.</p>;
   const r = q.data;
   const copy = async () => {
     if (!r) return;
-    await navigator.clipboard?.writeText(r.clone_url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    if (await copyText(`git clone ${r.clone_url}`)) {
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 1500);
+    } else {
+      selectContents(cloneRef.current);
+      setCopyState('manual');
+    }
   };
   return (
     <div className="repo-page">
@@ -28,13 +34,13 @@ export function RepoPage() {
       <Frame kind="iron" seedKey={`code:${slug}/${name}`} className="code-frame">
         <div className="code-head">
           <span>Clone</span>
-          <Tooltip text={copied ? 'Copied!' : 'Copy clone URL'}>
+          <Tooltip text={copyState === 'manual' ? 'No clipboard access here: the command is selected, press Ctrl/Cmd+C' : copyState === 'copied' ? 'Copied!' : 'Copy clone command'}>
             <Button variant="wood" onClick={copy} seedKey="copy-clone">
-              {copied ? 'Copied' : 'Copy'}
+              {copyState === 'copied' ? 'Copied' : copyState === 'manual' ? 'Selected, press Ctrl+C' : 'Copy'}
             </Button>
           </Tooltip>
         </div>
-        <pre className="code">git clone {r?.clone_url ?? '…'}</pre>
+        <pre className="code" ref={cloneRef}>git clone {r?.clone_url ?? '…'}</pre>
       </Frame>
       <Frame kind="iron" seedKey={`refs:${slug}/${name}`} className="code-frame">
         <div className="code-head">

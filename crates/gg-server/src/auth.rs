@@ -32,6 +32,24 @@ pub fn verify_password(hash: &str, pw: &str) -> bool {
         .is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
 }
 
+/// Verifies on the blocking pool with bounded concurrency, so expensive argon2 work can neither
+/// stall the async runtime nor be used to exhaust it with parallel login attempts.
+pub async fn verify_password_async(hash: String, pw: String) -> bool {
+    static LIMIT: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    let sem = LIMIT.get_or_init(|| {
+        let n = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        tokio::sync::Semaphore::new(n * 2)
+    });
+    let Ok(_permit) = sem.acquire().await else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || verify_password(&hash, &pw))
+        .await
+        .unwrap_or(false)
+}
+
 pub fn sha256(data: &[u8]) -> Vec<u8> {
     Sha256::digest(data).to_vec()
 }
@@ -68,16 +86,17 @@ pub async fn check_basic(
     }
     let Some(user) = state.store.user_by_username(username).await? else {
         // Spend comparable time to avoid a trivial username oracle.
-        let _ = verify_password(
-            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWhhc2hmYWtlaGFzaA",
-            secret,
-        );
+        let _ = verify_password_async(
+            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWhhc2hmYWtlaGFzaA".into(),
+            secret.to_string(),
+        )
+        .await;
         return Ok(None);
     };
-    let ok = user
-        .password_hash
-        .as_deref()
-        .is_some_and(|h| verify_password(h, secret));
+    let ok = match user.password_hash.clone() {
+        Some(h) => verify_password_async(h, secret.to_string()).await,
+        None => false,
+    };
     Ok(ok.then_some(user))
 }
 
@@ -190,5 +209,42 @@ mod tests {
         assert_eq!(t.len(), 44);
         assert_eq!(h, sha256(t.as_bytes()));
         assert_ne!(new_token().0, t);
+    }
+}
+
+#[cfg(test)]
+mod async_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Password hashing must not stall other tasks on the runtime.
+    #[tokio::test(flavor = "current_thread")]
+    async fn password_checks_do_not_block_runtime() {
+        let hash = hash_password("secret");
+        let ticker = tokio::spawn(async {
+            let mut worst = Duration::ZERO;
+            let mut last = Instant::now();
+            for _ in 0..40 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                let now = Instant::now();
+                worst = worst.max(now - last);
+                last = now;
+            }
+            worst
+        });
+        let checks: Vec<_> = (0..4)
+            .map(|_| {
+                let h = hash.clone();
+                tokio::spawn(async move { verify_password_async(h, "secret".into()).await })
+            })
+            .collect();
+        for c in checks {
+            assert!(c.await.unwrap());
+        }
+        let worst = ticker.await.unwrap();
+        assert!(
+            worst < Duration::from_millis(60),
+            "runtime stalled for {worst:?}"
+        );
     }
 }

@@ -57,3 +57,26 @@ async fn api_404_is_json_not_spa(pool: PgPool) {
             .contains("json")
     );
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn dotted_slugs_are_client_routes(pool: PgPool) {
+    let web = tempfile::tempdir().unwrap();
+    std::fs::write(
+        web.path().join("index.html"),
+        "<!doctype html><title>Gamegit</title>",
+    )
+    .unwrap();
+    let s = TestServer::start_with_web(pool, Some(web.path().to_path_buf())).await;
+    for path in ["/p/game.engine", "/p/guild/r/castle.v2"] {
+        let r = reqwest::get(format!("{}{path}", s.base)).await.unwrap();
+        assert_eq!(r.status(), 200, "{path}");
+        assert!(r.text().await.unwrap().contains("<title>Gamegit</title>"));
+    }
+    assert_eq!(
+        reqwest::get(format!("{}/favicon.ico", s.base))
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+}
