@@ -2,6 +2,8 @@
 
 pub mod loose;
 pub mod object;
+pub mod odb;
+pub mod pack;
 #[cfg(test)]
 pub(crate) mod testutil;
 
