@@ -10,6 +10,7 @@ pub mod refs;
 pub mod repo;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod upload_pack;
 pub mod walk;
 
 pub use gg_backend::{GitError, ObjectId};
