@@ -11,6 +11,8 @@ pub mod pack;
 pub mod pktline;
 pub mod receive_pack;
 pub mod refs;
+#[cfg(test)]
+mod regressions;
 pub mod repo;
 #[cfg(test)]
 pub(crate) mod testutil;

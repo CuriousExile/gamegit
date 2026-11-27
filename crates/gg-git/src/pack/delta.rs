@@ -85,6 +85,12 @@ pub fn apply_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, GitError> {
 
 const BLOCK: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// Base indexes built on this thread (tests check each base is indexed once).
+    pub(crate) static INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn hash16(b: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for &x in b {
@@ -139,70 +145,92 @@ fn emit_copy(out: &mut Vec<u8>, mut offset: usize, mut len: usize) {
     }
 }
 
+/// Block index of a delta base, built once and reused for every target tried against it.
+pub struct DeltaIndex {
+    map: std::collections::HashMap<u64, Vec<u32>>,
+}
+
+impl DeltaIndex {
+    /// `None` when `base` is too small (or too large) to serve as a delta base.
+    pub fn new(base: &[u8]) -> Option<DeltaIndex> {
+        if base.len() < BLOCK || base.len() > u32::MAX as usize {
+            return None;
+        }
+        #[cfg(test)]
+        INDEX_BUILDS.with(|c| c.set(c.get() + 1));
+        let mut map: std::collections::HashMap<u64, Vec<u32>> =
+            std::collections::HashMap::with_capacity(base.len() / BLOCK + 1);
+        for start in (0..=base.len() - BLOCK).step_by(BLOCK) {
+            let v = map.entry(hash16(&base[start..start + BLOCK])).or_default();
+            if v.len() < 32 {
+                v.push(start as u32);
+            }
+        }
+        Some(DeltaIndex { map })
+    }
+
+    /// A delta turning `base` (the indexed buffer) into `target`, or `None` when it
+    /// would not be at most about half the size of `target`.
+    pub fn delta(&self, base: &[u8], target: &[u8]) -> Option<Vec<u8>> {
+        if target.len() < BLOCK {
+            return None;
+        }
+        let index = &self.map;
+        let limit = target.len() / 2 + 32;
+        let mut out = Vec::with_capacity(limit.min(1 << 20));
+        write_size(&mut out, base.len() as u64);
+        write_size(&mut out, target.len() as u64);
+        let mut pending: Vec<u8> = Vec::new();
+        let mut i = 0;
+        while i < target.len() {
+            let (mut best_len, mut best_off) = (0usize, 0usize);
+            if i + BLOCK <= target.len()
+                && let Some(cands) = index.get(&hash16(&target[i..i + BLOCK]))
+            {
+                for &off in cands {
+                    let off = off as usize;
+                    let n = base[off..]
+                        .iter()
+                        .zip(&target[i..])
+                        .take_while(|(a, b)| a == b)
+                        .count();
+                    if n > best_len {
+                        best_len = n;
+                        best_off = off;
+                    }
+                }
+            }
+            if best_len >= BLOCK {
+                // Grow the match backwards over bytes queued for insertion.
+                let mut back = 0;
+                while back < pending.len()
+                    && best_off > back
+                    && base[best_off - back - 1] == target[i - back - 1]
+                {
+                    back += 1;
+                }
+                pending.truncate(pending.len() - back);
+                flush_insert(&mut out, &pending);
+                pending.clear();
+                emit_copy(&mut out, best_off - back, best_len + back);
+                i += best_len;
+            } else {
+                pending.push(target[i]);
+                i += 1;
+            }
+            if out.len() + pending.len() > limit {
+                return None;
+            }
+        }
+        flush_insert(&mut out, &pending);
+        (out.len() <= limit).then_some(out)
+    }
+}
+
 /// A delta turning `base` into `target`, or `None` when it would not be at most
 /// about half the size of `target` (storing the object whole is then better).
 pub fn create_delta(base: &[u8], target: &[u8]) -> Option<Vec<u8>> {
-    if base.len() < BLOCK || target.len() < BLOCK || base.len() > u32::MAX as usize {
-        return None;
-    }
-    let mut index: std::collections::HashMap<u64, Vec<u32>> =
-        std::collections::HashMap::with_capacity(base.len() / BLOCK + 1);
-    for start in (0..=base.len() - BLOCK).step_by(BLOCK) {
-        let v = index
-            .entry(hash16(&base[start..start + BLOCK]))
-            .or_default();
-        if v.len() < 32 {
-            v.push(start as u32);
-        }
-    }
-    let limit = target.len() / 2 + 32;
-    let mut out = Vec::with_capacity(limit.min(1 << 20));
-    write_size(&mut out, base.len() as u64);
-    write_size(&mut out, target.len() as u64);
-    let mut pending: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i < target.len() {
-        let (mut best_len, mut best_off) = (0usize, 0usize);
-        if i + BLOCK <= target.len()
-            && let Some(cands) = index.get(&hash16(&target[i..i + BLOCK]))
-        {
-            for &off in cands {
-                let off = off as usize;
-                let n = base[off..]
-                    .iter()
-                    .zip(&target[i..])
-                    .take_while(|(a, b)| a == b)
-                    .count();
-                if n > best_len {
-                    best_len = n;
-                    best_off = off;
-                }
-            }
-        }
-        if best_len >= BLOCK {
-            // Grow the match backwards over bytes queued for insertion.
-            let mut back = 0;
-            while back < pending.len()
-                && best_off > back
-                && base[best_off - back - 1] == target[i - back - 1]
-            {
-                back += 1;
-            }
-            pending.truncate(pending.len() - back);
-            flush_insert(&mut out, &pending);
-            pending.clear();
-            emit_copy(&mut out, best_off - back, best_len + back);
-            i += best_len;
-        } else {
-            pending.push(target[i]);
-            i += 1;
-        }
-        if out.len() + pending.len() > limit {
-            return None;
-        }
-    }
-    flush_insert(&mut out, &pending);
-    (out.len() <= limit).then_some(out)
+    DeltaIndex::new(base)?.delta(base, target)
 }
 
 #[cfg(test)]

@@ -123,7 +123,14 @@ fn merge_rec(
     theirs: Option<ObjectId>,
     prefix: &str,
     conflicts: &mut Vec<String>,
+    depth: usize,
 ) -> Result<Option<ObjectId>, GitError> {
+    if depth > crate::diff::MAX_TREE_DEPTH {
+        return Err(bad(format!(
+            "tree deeper than {} levels at {prefix}",
+            crate::diff::MAX_TREE_DEPTH
+        )));
+    }
     type Three = (Option<TreeEntry>, Option<TreeEntry>, Option<TreeEntry>);
     let mut names: BTreeMap<Vec<u8>, Three> = BTreeMap::new();
     for e in tree_entries(repo, base)? {
@@ -163,6 +170,7 @@ fn merge_rec(
                     Some(te.oid),
                     &path,
                     conflicts,
+                    depth + 1,
                 )?
                 .map(|oid| TreeEntry {
                     mode: 0o40000,
@@ -242,7 +250,7 @@ pub fn merge_trees(
     let b = base.map(|x| tree_of(repo, x)).transpose()?;
     let (o, t) = (tree_of(repo, ours)?, tree_of(repo, theirs)?);
     let mut conflicts = Vec::new();
-    let tree = merge_rec(repo, b, Some(o), Some(t), "", &mut conflicts)?;
+    let tree = merge_rec(repo, b, Some(o), Some(t), "", &mut conflicts, 0)?;
     if conflicts.is_empty() {
         let tree = match tree {
             Some(t) => t,
@@ -267,13 +275,22 @@ pub fn merge_commits(
     merge_trees(repo, Some(base), ours, theirs)
 }
 
+/// Removes what git's ident code removes: `<`, `>` and newlines, plus surrounding space.
+fn clean_ident(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, '<' | '>' | '\n'))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 pub fn format_signature(s: &Signature) -> Vec<u8> {
     let sign = if s.offset_minutes < 0 { '-' } else { '+' };
     let m = s.offset_minutes.unsigned_abs();
     format!(
         "{} <{}> {} {sign}{:02}{:02}",
-        s.name,
-        s.email,
+        clean_ident(&s.name),
+        clean_ident(&s.email),
         s.time,
         m / 60,
         m % 60

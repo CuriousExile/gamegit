@@ -8,7 +8,7 @@ use sha1::{Digest, Sha1};
 
 use crate::ObjectId;
 use crate::object::ObjectKind;
-use crate::pack::delta::create_delta;
+use crate::pack::delta::DeltaIndex;
 
 /// Pack entry header: type and size, base-128 continued.
 pub(crate) fn entry_header(type_code: u8, size: u64) -> Vec<u8> {
@@ -173,10 +173,17 @@ pub fn write_objects<W: Write>(
         .collect();
     let mut pw = PackWriter::new(out, order.len() as u32)?;
     let mut entries = Vec::with_capacity(order.len());
-    // (id, offset in this pack, data, delta depth, kind)
-    type Slot = (ObjectId, u64, Arc<Vec<u8>>, u8, ObjectKind);
+    struct Slot {
+        id: ObjectId,
+        offset: u64,
+        data: Arc<Vec<u8>>,
+        depth: u8,
+        kind: ObjectKind,
+        /// Built the first time this object is tried as a base, then reused.
+        index: Option<Option<DeltaIndex>>,
+    }
     let mut window: VecDeque<Slot> = VecDeque::new();
-    for (id, kind) in order {
+    for (id, _) in order {
         let (real_kind, data) = repo
             .odb
             .read(&id)?
@@ -186,15 +193,18 @@ pub fn write_objects<W: Write>(
             && data.len() >= 32
             && data.len() <= MAX_DELTA_SOURCE
         {
-            for (wi, (_, _, base, depth, k)) in window.iter().enumerate() {
-                if *k != real_kind
-                    || *depth >= MAX_DEPTH
-                    || base.len() * 4 < data.len()
-                    || data.len() * 4 < base.len()
+            for (wi, slot) in window.iter_mut().enumerate() {
+                if slot.kind != real_kind
+                    || slot.depth >= MAX_DEPTH
+                    || slot.data.len() * 4 < data.len()
+                    || data.len() * 4 < slot.data.len()
                 {
                     continue;
                 }
-                if let Some(d) = create_delta(base, &data)
+                let index = slot
+                    .index
+                    .get_or_insert_with(|| DeltaIndex::new(&slot.data));
+                if let Some(d) = index.as_ref().and_then(|ix| ix.delta(&slot.data, &data))
                     && best.as_ref().is_none_or(|(b, _)| d.len() < b.len())
                 {
                     best = Some((d, wi));
@@ -203,22 +213,28 @@ pub fn write_objects<W: Write>(
         }
         let (offset, depth) = match best {
             Some((delta, wi)) => {
-                let (base_id, base_off, _, base_depth, _) = &window[wi];
+                let base = &window[wi];
                 let off = if ofs_delta {
-                    pw.add_ofs_delta(*base_off, &delta)?
+                    pw.add_ofs_delta(base.offset, &delta)?
                 } else {
-                    pw.add_ref_delta(base_id, &delta)?
+                    pw.add_ref_delta(&base.id, &delta)?
                 };
-                (off, base_depth + 1)
+                (off, base.depth + 1)
             }
             None => (pw.add(real_kind, &data)?, 0),
         };
-        let _ = kind;
         entries.push((id, offset, pw.last_crc()));
         if matches!(real_kind, ObjectKind::Tree | ObjectKind::Blob)
             && data.len() <= MAX_DELTA_SOURCE
         {
-            window.push_back((id, offset, Arc::new(data), depth, real_kind));
+            window.push_back(Slot {
+                id,
+                offset,
+                data: Arc::new(data),
+                depth,
+                kind: real_kind,
+                index: None,
+            });
             if window.len() > WINDOW {
                 window.pop_front();
             }

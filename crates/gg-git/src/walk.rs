@@ -34,6 +34,58 @@ pub fn name_hash(name: &[u8]) -> u32 {
     h
 }
 
+/// Ancestors of the client's commits, expanded newest-first on demand.
+struct HaveSet<'a> {
+    odb: &'a ObjectDb,
+    shallow: &'a BTreeSet<ObjectId>,
+    known: BTreeSet<ObjectId>,
+    frontier: std::collections::BinaryHeap<(i64, ObjectId)>,
+}
+
+impl<'a> HaveSet<'a> {
+    fn new(odb: &'a ObjectDb, shallow: &'a BTreeSet<ObjectId>) -> HaveSet<'a> {
+        HaveSet {
+            odb,
+            shallow,
+            known: BTreeSet::new(),
+            frontier: std::collections::BinaryHeap::new(),
+        }
+    }
+
+    fn add(&mut self, c: ObjectId) -> Result<(), GitError> {
+        if self.known.insert(c) {
+            let (_, data) = read(self.odb, &c)?;
+            self.frontier.push((parse_commit(&data)?.commit_time(), c));
+        }
+        Ok(())
+    }
+
+    /// Whether `c` (committed at `time`) is an ancestor of a have.
+    fn reaches(&mut self, c: ObjectId, time: i64) -> Result<bool, GitError> {
+        while !self.known.contains(&c) {
+            let Some(&(t, top)) = self.frontier.peek() else {
+                break;
+            };
+            // Older than `c`: under normal clocks `c` cannot be below. With clock
+            // skew this only means sending a few objects the client already has.
+            if t < time {
+                break;
+            }
+            self.frontier.pop();
+            if self.shallow.contains(&top) {
+                continue;
+            }
+            let (_, data) = read(self.odb, &top)?;
+            for p in parse_commit(&data)?.parents {
+                if self.odb.contains(&p) {
+                    self.add(p)?;
+                }
+            }
+        }
+        Ok(self.known.contains(&c))
+    }
+}
+
 fn read(odb: &ObjectDb, id: &ObjectId) -> Result<(ObjectKind, Vec<u8>), GitError> {
     odb.read(id)?
         .ok_or_else(|| bad(format!("missing object {id}")))
@@ -90,25 +142,15 @@ pub fn objects_to_send(
 ) -> Result<WalkResult, GitError> {
     let client_shallow: BTreeSet<ObjectId> = shallow.client_shallow.iter().copied().collect();
 
-    // Commits the client has: ancestors of haves, not walking past its shallow boundary.
-    let mut have_commits: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut queue: VecDeque<ObjectId> = VecDeque::new();
+    // Commits the client has, explored lazily newest-first (only as deep as the walk needs).
+    let mut have_set = HaveSet::new(odb, &client_shallow);
+    let mut have_tips = Vec::new();
     for h in haves {
         if odb.contains(h) {
             let mut ignore = Vec::new();
             if let Some(c) = peel_to_commit(odb, *h, &mut ignore)? {
-                queue.push_back(c);
-            }
-        }
-    }
-    while let Some(c) = queue.pop_front() {
-        if !have_commits.insert(c) || client_shallow.contains(&c) {
-            continue;
-        }
-        let (_, data) = read(odb, &c)?;
-        for p in parse_commit(&data)?.parents {
-            if odb.contains(&p) {
-                queue.push_back(p);
+                have_set.add(c)?;
+                have_tips.push(c);
             }
         }
     }
@@ -131,17 +173,15 @@ pub fn objects_to_send(
     // Interesting commits, breadth first with depth.
     let mut sent: Vec<ObjectId> = Vec::new();
     let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
-    let mut boundary: BTreeSet<ObjectId> = haves
-        .iter()
-        .copied()
-        .filter(|h| have_commits.contains(h))
-        .collect();
+    let mut boundary: BTreeSet<ObjectId> = have_tips.iter().copied().collect();
     let mut q: VecDeque<(ObjectId, u32)> = starts.into_iter().map(|c| (c, 1)).collect();
     while let Some((c, d)) = q.pop_front() {
         if !seen.insert(c) {
             continue;
         }
-        let has = have_commits.contains(&c);
+        let (_, data) = read(odb, &c)?;
+        let commit = parse_commit(&data)?;
+        let has = have_set.reaches(c, commit.commit_time())?;
         if has && !client_shallow.contains(&c) {
             boundary.insert(c);
             // Without a depth request the client's history below is complete. With one
@@ -150,8 +190,6 @@ pub fn objects_to_send(
                 continue;
             }
         }
-        let (_, data) = read(odb, &c)?;
-        let commit = parse_commit(&data)?;
         if !has {
             sent.push(c);
         }
