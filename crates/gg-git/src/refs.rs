@@ -369,10 +369,6 @@ mod tests {
     use crate::repo::Repository;
     use crate::testutil::git;
 
-    fn oid(s: &str) -> ObjectId {
-        s.parse().unwrap()
-    }
-
     #[test]
     fn ref_name_rules() {
         for ok in [

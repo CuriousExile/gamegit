@@ -4,9 +4,11 @@ pub mod loose;
 pub mod object;
 pub mod odb;
 pub mod pack;
+pub mod pktline;
 pub mod refs;
 pub mod repo;
 #[cfg(test)]
 pub(crate) mod testutil;
+pub mod walk;
 
 pub use gg_backend::{GitError, ObjectId};

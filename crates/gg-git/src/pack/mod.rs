@@ -321,6 +321,7 @@ impl Pack {
 }
 
 pub mod delta;
+pub mod write;
 
 #[cfg(test)]
 mod tests {
