@@ -3,6 +3,8 @@
 //! Every language-specific decision lives here as data, so the algorithms stay
 //! shared and a new language is a new table.
 
+mod go;
+mod js;
 mod rust;
 
 use std::sync::OnceLock;
@@ -30,6 +32,8 @@ pub enum UnitShape {
 }
 
 pub struct UnitRules {
+    /// Separator between a container prefix and a member name.
+    pub key_sep: &'static str,
     /// `None` = top-level statement.
     pub classify: fn(&NNode) -> Option<UnitShape>,
     /// Sibling nodes that annotate the next item (Rust attributes, decorators).
@@ -44,15 +48,21 @@ pub struct FeatureRules {
     pub outcome_kinds: &'static [(&'static str, &'static str, &'static str)],
     /// `(else kind, if kind)`: an else wrapping an if is not its own outcome.
     pub else_if: &'static [(&'static str, &'static str)],
+    /// `(if kind, field)`: an else branch stored as a field (Go); not counted when it is an if.
+    pub else_fields: &'static [(&'static str, &'static str)],
     /// Callees (after `!` suffix for macros) that are also outcomes.
     pub outcome_calls: &'static [&'static str],
     /// `(kind, callee field)`.
     pub call_kinds: &'static [(&'static str, &'static str)],
     pub macro_kinds: &'static [&'static str],
-    pub param_kinds: &'static [&'static str],
+    /// `(parent kind or "*", field)`: every child of that field is a parameter.
+    pub param_fields: &'static [(&'static str, &'static str)],
     /// `(kind, name field)` for struct/class fields.
     pub field_kinds: &'static [(&'static str, &'static str)],
+    /// `(kind, name field)`; field `*` = every child of the node is a member.
     pub variant_kinds: &'static [(&'static str, &'static str)],
+    /// Nodes that count as a statement wherever they appear (JSX elements).
+    pub statement_kinds: &'static [&'static str],
     /// Nodes whose children are statements.
     pub block_kinds: &'static [&'static str],
 }
@@ -110,6 +120,10 @@ pub struct LangSpec {
     pub unordered_kinds: &'static [&'static str],
     /// Blocks that become their only child when that child is an expression.
     pub single_expr_block_kinds: &'static [&'static str],
+    /// Blocks that become their only child whatever it is (`if (a) { b() }` ≡ `if (a) b()`).
+    pub single_stmt_block_kinds: &'static [&'static str],
+    /// Language-specific canonicalisation applied to every built inner node.
+    pub post: Option<fn(NNode) -> NNode>,
     /// Leaves naming variables/functions; alpha-renamed in shapes when bound locally.
     pub identifier_kinds: &'static [&'static str],
     /// `(parent kind, field)` whose identifiers are local bindings; field `*` = all children.
@@ -131,6 +145,10 @@ impl LangSpec {
 pub fn spec_for(lang: Language) -> &'static LangSpec {
     match lang {
         Language::Rust => &rust::SPEC,
+        Language::Go => &go::SPEC,
+        Language::JavaScript => &js::JS,
+        Language::TypeScript => &js::TS,
+        Language::Tsx => &js::TSX,
         other => unimplemented!("no frontend for {other:?} yet"),
     }
 }

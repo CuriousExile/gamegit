@@ -55,7 +55,7 @@ impl Default for ScoringProfile {
             reach_step_permille: 100,
             reach_cap_permille: 1500,
             curve: vec![
-                (20_000, 1000),
+                (15_000, 1000),
                 (60_000, 600),
                 (150_000, 350),
                 (u64::MAX, 200),
@@ -92,9 +92,9 @@ mod tests {
     fn curve_is_concave_and_exact() {
         let p = ScoringProfile::default();
         assert_eq!(curve(&p, 0), 0);
-        assert_eq!(curve(&p, 20_000), 20_000);
-        assert_eq!(curve(&p, 30_000), 26_000);
-        assert_eq!(curve(&p, 60_000), 44_000);
+        assert_eq!(curve(&p, 15_000), 15_000);
+        assert_eq!(curve(&p, 30_000), 24_000);
+        assert_eq!(curve(&p, 60_000), 42_000);
         let grid: Vec<u64> = (0..40).map(|i| i * 7_919).collect();
         for w in grid.windows(2) {
             assert!(curve(&p, w[0]) <= curve(&p, w[1]));

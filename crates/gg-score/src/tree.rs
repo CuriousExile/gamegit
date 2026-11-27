@@ -118,7 +118,13 @@ fn string_content(node: tree_sitter::Node<'_>, src: &[u8], out: &mut String) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
         if child.named_child_count() == 0 {
-            out.push_str(child.utf8_text(src).unwrap_or(""));
+            let text = child.utf8_text(src).unwrap_or("");
+            // A quote escaped only because of the delimiter is the same character.
+            match text {
+                "\\'" => out.push('\''),
+                "\\\"" => out.push('"'),
+                _ => out.push_str(text),
+            }
         } else {
             string_content(child, src, out);
         }
@@ -178,6 +184,7 @@ fn build(
     }
     if children.len() == 1
         && (spec.paren_kinds.contains(&kind)
+            || spec.single_stmt_block_kinds.contains(&kind)
             || (spec.single_expr_block_kinds.contains(&kind)
                 && children[0].kind != kind
                 && !is_statement_like(children[0].kind)
@@ -190,13 +197,17 @@ fn build(
     if spec.unordered_kinds.contains(&kind) {
         children.sort_by_cached_key(exact);
     }
-    Some(NNode {
+    let node = NNode {
         kind,
         field,
         text: None,
         children,
         line,
         end_line,
+    };
+    Some(match spec.post {
+        Some(post) => post(node),
+        None => node,
     })
 }
 
@@ -315,6 +326,8 @@ fn shape_impl(
         bound: &'a BTreeSet<Box<str>>,
         positional: bool,
         bucket_literals: bool,
+        /// The unit's own name leaf, bound whatever its kind (`field_identifier` for Go methods).
+        own_name: Option<*const NNode>,
         slots: BTreeMap<Box<str>, usize>,
     }
     fn walk(h: &mut blake3::Hasher, n: &NNode, cx: &mut Ctx<'_>) {
@@ -337,7 +350,11 @@ fn shape_impl(
                     "N".into()
                 }
             }
-            Some(t) if cx.spec.identifier_kinds.contains(&n.kind) && cx.bound.contains(t) => {
+            Some(t)
+                if (cx.spec.identifier_kinds.contains(&n.kind)
+                    || cx.own_name == Some(n as *const NNode))
+                    && cx.bound.contains(t) =>
+            {
                 if cx.positional {
                     let next = cx.slots.len();
                     let slot = *cx.slots.entry(t.clone()).or_insert(next);
@@ -359,6 +376,7 @@ fn shape_impl(
         bound,
         positional,
         bucket_literals,
+        own_name: node.child("name").map(|n| n as *const NNode),
         slots: BTreeMap::new(),
     };
     let mut h = blake3::Hasher::new();
