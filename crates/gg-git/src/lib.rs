@@ -1,5 +1,6 @@
 //! Native git implementation in git's own on-disk layout.
 
+pub mod index_pack;
 pub mod loose;
 pub mod object;
 pub mod odb;
