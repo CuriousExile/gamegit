@@ -7,10 +7,11 @@ pub mod error;
 pub mod git_http;
 pub mod slug;
 pub mod state;
+pub mod web;
 
 use axum::Router;
 use state::AppState;
 
 pub fn router(state: AppState) -> Router {
-    Router::new().merge(api::routes()).merge(git_http::routes()).with_state(state)
+    Router::new().merge(api::routes()).merge(git_http::routes()).fallback(web::serve).with_state(state)
 }
