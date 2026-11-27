@@ -1,0 +1,3 @@
+rules = [
+    "reach_with_spread_tests ~ reach_alone",
+]

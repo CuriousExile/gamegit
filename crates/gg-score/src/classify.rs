@@ -18,6 +18,14 @@ pub enum Language {
 }
 
 impl Language {
+    /// Languages whose units can be matched with each other (JS/TS/TSX share a grammar family).
+    pub fn family(self) -> Language {
+        match self {
+            Language::JavaScript | Language::TypeScript | Language::Tsx => Language::TypeScript,
+            other => other,
+        }
+    }
+
     pub fn is_markup(self) -> bool {
         matches!(self, Language::Html | Language::Css)
     }
@@ -64,8 +72,8 @@ pub fn analysable_path(path: &str) -> bool {
 }
 
 fn language_of(name: &str) -> Option<Language> {
-    let ext = name.rsplit_once('.')?.1;
-    Some(match ext {
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match ext.as_str() {
         "rs" => Language::Rust,
         "go" => Language::Go,
         "js" | "mjs" | "cjs" | "jsx" => Language::JavaScript,
@@ -93,45 +101,103 @@ fn is_test_path(path: &str, name: &str) -> bool {
 }
 
 /// Decides how a file is analysed. First matching rule wins.
-pub fn classify(path: &str, content: &[u8], rules: &RepoRules) -> FileClass {
-    if globs(&rules.ignored).is_match(path) {
-        return FileClass::Zero("ignored by repository rules");
+/// Data and configuration formats: not a programming language, never scored.
+const DATA_EXT: &[&str] = &[
+    "json",
+    "jsonc",
+    "json5",
+    "yaml",
+    "yml",
+    "toml",
+    "xml",
+    "ini",
+    "cfg",
+    "conf",
+    "properties",
+    "env",
+    "plist",
+];
+/// Build output directories.
+const BUILD_DIRS: &[&str] = &["vendor", "node_modules", "dist", "build", "out", "target"];
+
+/// Machine-written text: a very long line or a high average line length.
+fn looks_minified(text: &str) -> bool {
+    let mut lines = 0usize;
+    let mut longest = 0usize;
+    for l in text.lines() {
+        lines += 1;
+        longest = longest.max(l.len());
     }
-    let head = &content[..content.len().min(8192)];
-    if head.contains(&0) {
-        return FileClass::Zero("binary");
-    }
-    let Ok(text) = std::str::from_utf8(content) else {
-        return FileClass::Zero("binary");
-    };
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if LOCKFILES.contains(&name) {
-        return FileClass::Zero("lockfile");
-    }
-    if globs(&rules.generated).is_match(path)
-        || has_dir(path, "vendor")
-        || has_dir(path, "node_modules")
-        || name.ends_with(".min.js")
-        || name.ends_with(".min.css")
-        || name.ends_with(".map")
-        || is_generated_header(text)
-    {
-        return FileClass::Zero("generated");
-    }
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    if ext.as_deref().is_some_and(|e| DOC_EXT.contains(&e))
-        || name.starts_with("LICENSE")
-        || name.starts_with("CHANGELOG")
-    {
-        return FileClass::Zero("documentation");
-    }
-    match language_of(name) {
-        Some(lang) if globs(&rules.tests).is_match(path) || is_test_path(path, name) => {
-            FileClass::Test(lang)
+    longest > 5_000 || (text.len() > 20_000 && text.len() / lines.max(1) > 300)
+}
+
+/// Repository rules compiled once per scoring run.
+pub struct Classifier {
+    ignored: GlobSet,
+    generated: GlobSet,
+    tests: GlobSet,
+}
+
+impl Classifier {
+    pub fn new(rules: &RepoRules) -> Classifier {
+        Classifier {
+            ignored: globs(&rules.ignored),
+            generated: globs(&rules.generated),
+            tests: globs(&rules.tests),
         }
-        Some(lang) => FileClass::Code(lang),
-        None => FileClass::Fallback,
     }
+
+    /// Decides how a file is analysed. First matching rule wins.
+    pub fn classify(&self, path: &str, content: &[u8]) -> FileClass {
+        if self.ignored.is_match(path) {
+            return FileClass::Zero("ignored by repository rules");
+        }
+        let head = &content[..content.len().min(8192)];
+        if head.contains(&0) {
+            return FileClass::Zero("binary");
+        }
+        let Ok(text) = std::str::from_utf8(content) else {
+            return FileClass::Zero("binary");
+        };
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+        let ext = ext.as_deref();
+        if LOCKFILES.contains(&name) || matches!(ext, Some("lock" | "lockb" | "sum")) {
+            return FileClass::Zero("lockfile");
+        }
+        if self.generated.is_match(path)
+            || BUILD_DIRS.iter().any(|d| has_dir(path, d))
+            || has_dir(path, "__snapshots__")
+            || name.ends_with(".min.js")
+            || name.ends_with(".min.css")
+            || matches!(ext, Some("map" | "snap"))
+            || is_generated_header(text)
+            || looks_minified(text)
+        {
+            return FileClass::Zero("generated");
+        }
+        if ext.is_some_and(|e| DOC_EXT.contains(&e))
+            || name.starts_with("LICENSE")
+            || name.starts_with("CHANGELOG")
+        {
+            return FileClass::Zero("documentation");
+        }
+        if ext.is_some_and(|e| DATA_EXT.contains(&e)) {
+            return FileClass::Zero("data");
+        }
+        match language_of(name) {
+            Some(lang) if self.tests.is_match(path) || is_test_path(path, name) => {
+                FileClass::Test(lang)
+            }
+            Some(lang) => FileClass::Code(lang),
+            None => FileClass::Fallback,
+        }
+    }
+}
+
+/// [`Classifier::classify`] with rules compiled for this one call.
+pub fn classify(path: &str, content: &[u8], rules: &RepoRules) -> FileClass {
+    Classifier::new(rules).classify(path, content)
 }
 
 #[cfg(test)]
@@ -162,6 +228,10 @@ mod tests {
         assert_eq!(c("a.css", ""), FileClass::Code(Language::Css));
         assert_eq!(c("index.html", ""), FileClass::Code(Language::Html));
         assert_eq!(c("build.sh", "echo hi"), FileClass::Fallback);
+        assert_eq!(c("dist/index.js", "x"), FileClass::Zero("generated"));
+        assert_eq!(c("Foo.JS", "x"), FileClass::Code(Language::JavaScript));
+        assert_eq!(c("uv.lock", "x"), FileClass::Zero("lockfile"));
+        assert_eq!(c("conf/app.yaml", "a: 1"), FileClass::Zero("data"));
     }
 
     #[test]

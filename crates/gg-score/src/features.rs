@@ -33,7 +33,40 @@ struct Cx<'a> {
     spec: &'a LangSpec,
     renames: &'a Renames,
     bound: BTreeSet<Box<str>>,
+    /// Else branches already judged identical to their if branch.
+    skip: BTreeSet<*const NNode>,
     out: Vec<Feature>,
+}
+
+fn is_empty(n: &NNode) -> bool {
+    n.children.is_empty()
+        && n.text.is_none()
+        && n.kind.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+        && n.kind.len() > 1
+}
+
+/// A literal (or `_`), possibly wrapped in single-child nodes.
+fn literal_like(n: &NNode, spec: &LangSpec) -> bool {
+    if n.children.is_empty() {
+        return n.kind == "_"
+            || spec.string_kinds.contains(&n.kind)
+            || spec.number_kinds.contains(&n.kind)
+            || n.kind.contains("literal")
+            || matches!(
+                n.kind,
+                "true" | "false" | "null" | "nil" | "undefined" | "number" | "string"
+            );
+    }
+    n.children.len() == 1 && literal_like(&n.children[0], spec)
+}
+
+/// The statement inside an `else` wrapper (Rust/JS `else_clause`), or the branch itself.
+fn branch_body(n: &NNode) -> &NNode {
+    if n.kind.ends_with("else_clause") {
+        n.children.last().unwrap_or(n)
+    } else {
+        n
+    }
 }
 
 impl Cx<'_> {
@@ -62,7 +95,31 @@ impl Cx<'_> {
                     || parent.is_some_and(|p| {
                         self.tail == Some(p as *const NNode) && p.children.len() == 1
                     }));
-            if !chained && !is_tail {
+            // Branches that do nothing, or the same thing either way, change no result.
+            let empty = ["consequence", "body"]
+                .iter()
+                .filter_map(|f| n.child(f))
+                .any(is_empty)
+                || (n.kind.ends_with("else_clause") && is_empty(branch_body(n)));
+            let mut identical = false;
+            if let (Some(c), Some(a)) = (n.child("consequence"), n.child("alternative"))
+                && self.sig_of(c) == self.sig_of(branch_body(a))
+            {
+                identical = true;
+                self.skip.insert(a as *const NNode);
+            }
+            let skipped = self.skip.contains(&(n as *const NNode));
+            // `1 => 7` in a lookup table is data, not a distinct outcome.
+            let table_row = n.child(cond).is_some_and(|c| literal_like(c, self.spec))
+                && n.child("value").is_some_and(|v| literal_like(v, self.spec));
+            if table_row && !chained {
+                self.push(
+                    FeatureKind::Statement,
+                    self.sig_of(n),
+                    n.line,
+                    "statement".into(),
+                );
+            } else if !chained && !is_tail && !empty && !identical && !skipped {
                 let cond_sig = n.child(cond).map(|c| self.sig_of(c)).unwrap_or_default();
                 self.push(
                     FeatureKind::Outcome,
@@ -94,7 +151,9 @@ impl Cx<'_> {
                         name.clone(),
                     );
                 }
-                self.push(FeatureKind::Integration, name.clone(), n.line, name);
+                if !fr.plumbing.contains(&name.as_str()) {
+                    self.push(FeatureKind::Integration, name.clone(), n.line, name);
+                }
             }
         }
         for (parent, field) in fr.param_fields {
@@ -119,6 +178,8 @@ impl Cx<'_> {
         for (if_kind, field) in fr.else_fields {
             if *if_kind == n.kind
                 && let Some(alt) = n.child(field).filter(|a| a.kind != *if_kind)
+                && !is_empty(alt)
+                && !self.skip.contains(&(alt as *const NNode))
             {
                 self.push(
                     FeatureKind::Outcome,
@@ -236,9 +297,13 @@ pub fn measure(spec: &LangSpec, unit: &Unit, renames: &Renames) -> Vec<Feature> 
         spec,
         renames,
         bound: bound_names(&unit.node, spec),
+        skip: BTreeSet::new(),
         out: Vec::new(),
     };
-    if unit.public {
+    // An empty public function offers nothing yet.
+    let empty_fn = unit.kind == crate::units::UnitKind::Function
+        && unit.node.child("body").is_some_and(is_empty);
+    if unit.public && !empty_fn {
         let name = unit.name.clone().unwrap_or_else(|| unit.key.clone());
         let kind = format!("{:?}", unit.kind).to_lowercase();
         cx.push(
@@ -309,7 +374,8 @@ mod tests {
             .collect();
         let mut calls_sorted = calls.clone();
         calls_sorted.sort();
-        assert_eq!(calls_sorted, vec!["Ok", "bail!", "find", "verify"]);
+        // `Ok` is plumbing, not integration.
+        assert_eq!(calls_sorted, vec!["bail!", "find", "verify"]);
         let outcomes: Vec<&str> = f
             .iter()
             .filter(|x| x.kind == FeatureKind::Outcome)
@@ -341,8 +407,9 @@ mod tests {
 
     #[test]
     fn else_if_chain_counts_like_match() {
-        let chain = feats("fn f(x: u8) -> u8 { if x == 1 { 1 } else if x == 2 { 2 } else { 3 } }");
-        let mat = feats("fn f(x: u8) -> u8 { match x { 1 => 1, 2 => 2, _ => 3 } }");
+        let chain =
+            feats("fn f(x: u8) -> u8 { if x == 1 { a() } else if x == 2 { b() } else { c() } }");
+        let mat = feats("fn f(x: u8) -> u8 { match x { 1 => a(), 2 => b(), _ => c() } }");
         assert_eq!(
             count(&chain, FeatureKind::Outcome),
             count(&mat, FeatureKind::Outcome)

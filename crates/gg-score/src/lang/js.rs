@@ -18,9 +18,6 @@ const TEST_CALLS: &[&str] = &[
     "afterAll",
 ];
 
-fn ts_js() -> tree_sitter::Language {
-    tree_sitter_javascript::LANGUAGE.into()
-}
 fn ts_ts() -> tree_sitter::Language {
     tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
 }
@@ -28,29 +25,22 @@ fn ts_tsx() -> tree_sitter::Language {
     tree_sitter_typescript::LANGUAGE_TSX.into()
 }
 
-/// `x => x` ≡ `(x) => x` (JavaScript grammar: identifiers directly in the list).
-fn post_js(mut n: NNode) -> NNode {
-    if n.kind == "arrow_function"
-        && let Some(i) = n.children.iter().position(|c| c.field == Some("parameter"))
-    {
-        let mut p = n.children.remove(i);
-        p.field = None;
-        let (line, end_line) = (p.line, p.end_line);
-        let list = NNode {
-            kind: "formal_parameters",
-            field: Some("parameters"),
-            text: None,
-            children: vec![p],
-            line,
-            end_line,
-        };
-        n.children.insert(i, list);
-    }
-    n
-}
-
 /// `x => x` ≡ `(x) => x` (TypeScript grammar: `required_parameter` wrappers).
 fn post_ts(mut n: NNode) -> NNode {
+    // `{ 'a': 1 }` ≡ `{ a: 1 }` when the key is a valid identifier (Prettier quote-props).
+    if n.kind == "pair" {
+        for c in &mut n.children {
+            let ident = c.text.as_deref().is_some_and(|t| {
+                let mut ch = t.chars();
+                ch.next()
+                    .is_some_and(|f| f.is_alphabetic() || f == '_' || f == '$')
+                    && ch.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+            });
+            if c.field == Some("key") && c.kind == "string" && ident {
+                c.kind = "property_identifier";
+            }
+        }
+    }
     if n.kind == "arrow_function"
         && let Some(i) = n.children.iter().position(|c| c.field == Some("parameter"))
     {
@@ -90,10 +80,11 @@ macro_rules! js_spec {
             number_kinds: &["number"],
             literal_kinds: &[],
             unordered_kinds: &["named_imports", "export_clause"],
+            token_tree_kinds: &[],
             single_expr_block_kinds: &[],
             single_stmt_block_kinds: &["statement_block"],
             post: Some($post),
-            text_kinds: &[],
+            text_kinds: &["jsx_text"],
             identifier_kinds: &[
                 "identifier",
                 "shorthand_property_identifier",
@@ -137,6 +128,17 @@ macro_rules! js_spec {
                     ("new_expression", "constructor"),
                 ],
                 macro_kinds: &[],
+                plumbing: &[
+                    "toString",
+                    "String",
+                    "Number",
+                    "Boolean",
+                    "trim",
+                    "toLowerCase",
+                    "toUpperCase",
+                    "valueOf",
+                    "Symbol",
+                ],
                 param_fields: &[("*", "parameters")],
                 field_kinds: &[
                     ("public_field_definition", "name"),
@@ -153,7 +155,9 @@ macro_rules! js_spec {
     };
 }
 
-js_spec!(JS, Language::JavaScript, ts_js, post_js);
+// JavaScript is parsed with the TSX grammar (a superset for practical JS/JSX), so a
+// `.js` → `.ts`/`.tsx` rename yields identical trees and scores as a move.
+js_spec!(JS, Language::JavaScript, ts_tsx, post_ts);
 js_spec!(TS, Language::TypeScript, ts_ts, post_ts);
 js_spec!(TSX, Language::Tsx, ts_tsx, post_ts);
 

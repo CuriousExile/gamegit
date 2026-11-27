@@ -38,6 +38,8 @@ pub struct UnitChange<'a> {
     /// Statements whose exact form is new (refactor size).
     pub new_statements: u64,
     pub duplicate: bool,
+    /// The removed unit was added or restored within the history window.
+    pub recently_added: bool,
 }
 
 pub struct Assessment {
@@ -134,8 +136,27 @@ impl Assessor for DeterministicAssessor {
         };
         match c.pairing {
             PairingKind::Removed => {
-                let credit = if unit.is_test { 0 } else { p.removal_per_unit };
-                one(ItemKind::Removed, "removed".into(), Some(unit.line), credit)
+                // Only deleting real logic counts, and not code that was itself just added
+                // (otherwise toggling code in and out farms credit).
+                let has_logic = c
+                    .old_features
+                    .iter()
+                    .any(|f| f.kind != FeatureKind::Statement);
+                if unit.is_test || !has_logic || c.recently_added {
+                    let why = if c.recently_added {
+                        "removed (added recently, no credit)"
+                    } else {
+                        "removed (no credit)"
+                    };
+                    one(ItemKind::Removed, why.into(), Some(unit.line), 0)
+                } else {
+                    one(
+                        ItemKind::Removed,
+                        "removed".into(),
+                        Some(unit.line),
+                        p.removal_per_unit,
+                    )
+                }
             }
             PairingKind::Moved => {
                 let old = c.old.expect("old");
@@ -173,6 +194,14 @@ impl Assessor for DeterministicAssessor {
                         reasons,
                     }
                 } else {
+                    if pairing == PairingKind::Added && c.new_statements == 0 {
+                        return one(
+                            ItemKind::Added,
+                            "no functionality".into(),
+                            Some(unit.line),
+                            0,
+                        );
+                    }
                     let n = c.new_statements.max(1);
                     let raw = m((n * p.statement).min(p.statement_cap_per_unit)
                         * p.refactor_permille
@@ -210,6 +239,11 @@ pub fn known_shapes(
         if let Some((units, _)) = parse_units(path, content, rules, profile).ok().flatten() {
             for u in units.iter().filter(|u| u.kind != UnitKind::Imports) {
                 out.insert(copy_shape(u, &Renames::new()));
+                out.extend(
+                    statement_shapes(u, &Renames::new())
+                        .into_iter()
+                        .map(|(f, _)| f),
+                );
             }
         }
     }
@@ -247,8 +281,38 @@ fn parse_units(
     match normalize(spec, text, profile) {
         ParseOutcome::Ok(root) => Ok(Some((extract_units(spec, path, &root, is_test), class))),
         ParseOutcome::SyntaxErrors => Err("syntax errors"),
-        ParseOutcome::TooDeep | ParseOutcome::TooLarge => Err("too large/deep to analyse"),
+        ParseOutcome::TooDeep => Err("too deep to analyse"),
+        ParseOutcome::TooLarge => Err("too large to analyse"),
     }
+}
+
+/// Share of a new unit's statement mass that must already exist for a near copy.
+const NEAR_COPY_PERMILLE: u32 = 700;
+
+/// Rename-insensitive statement shapes of a unit with their node counts (copy detection).
+fn statement_shapes(u: &Unit, renames: &Renames) -> Vec<(Fingerprint, u32)> {
+    let spec = spec_for(u.language);
+    let bound = crate::tree::bound_names(&u.node, spec);
+    let mut stmts = Vec::new();
+    fn collect<'a>(n: &'a NNode, spec: &LangSpec, out: &mut Vec<&'a NNode>) {
+        let is_block = spec.features.block_kinds.contains(&n.kind);
+        for c in &n.children {
+            if is_block {
+                out.push(c);
+            }
+            collect(c, spec, out);
+        }
+    }
+    collect(&u.node, spec, &mut stmts);
+    stmts
+        .into_iter()
+        .map(|n| {
+            (
+                crate::tree::shape_in(n, spec, renames, &bound, false),
+                node_count(n),
+            )
+        })
+        .collect()
 }
 
 /// Exact hashes of statements in a unit.
@@ -333,7 +397,7 @@ fn fallback_item(
     c: &crate::FileChange,
     rules: &RepoRules,
     p: &ScoringProfile,
-    syntax_errors: bool,
+    refused: Option<&str>,
 ) -> LineItem {
     fn text(b: &Option<Vec<u8>>) -> Option<&str> {
         b.as_deref().and_then(|b| std::str::from_utf8(b).ok())
@@ -356,19 +420,18 @@ fn fallback_item(
     let raw = scale(raw);
     for r in &mut reasons {
         r.points_milli = raw as i64;
-        if syntax_errors {
-            r.text = format!("syntax errors, line heuristic: {}", r.text);
+        if let Some(why) = refused {
+            r.text = format!("{why}, line heuristic: {}", r.text);
         }
     }
     if reasons.is_empty() {
-        let why = if syntax_errors {
-            "syntax errors, line heuristic: no new code lines"
-        } else {
-            "no new code lines"
+        let why = match refused {
+            Some(r) => format!("{r}, line heuristic: no new code lines"),
+            None => "no new code lines".to_string(),
         };
         reasons.push(Reason {
             line: None,
-            text: why.into(),
+            text: why,
             points_milli: 0,
         });
     }
@@ -433,8 +496,8 @@ impl Scorer {
                 .flatten()
                 .find_map(|r| r.as_ref().err().copied());
             if let Some(reason) = refused {
-                if reason == "syntax errors" {
-                    fallback_items.push(fallback_item(c, &input.rules, p, true));
+                if reason == "syntax errors" || reason == "too deep to analyse" {
+                    fallback_items.push(fallback_item(c, &input.rules, p, Some(reason)));
                 } else {
                     file_items.push(ignored(&c.path, reason));
                 }
@@ -448,7 +511,7 @@ impl Scorer {
                 let path = if c.new.is_some() { &c.path } else { &old_path };
                 match classify(path, content, &input.rules) {
                     FileClass::Zero(r) => file_items.push(ignored(&c.path, r)),
-                    _ => fallback_items.push(fallback_item(c, &input.rules, p, false)),
+                    _ => fallback_items.push(fallback_item(c, &input.rules, p, None)),
                 }
                 continue;
             }
@@ -499,7 +562,15 @@ impl Scorer {
         }
 
         // Logic removed anywhere in this change; later additions cancel against it.
-        let mut pool: BTreeMap<(FeatureKind, String), u32> = BTreeMap::new();
+        // Scoped to one file (git renames mapped): deleting unrelated code elsewhere
+        // must not cancel a genuine feature.
+        let mut pool: BTreeMap<(String, FeatureKind, String), u32> = BTreeMap::new();
+        let file_of = |u: &Unit| {
+            path_map
+                .get(&u.path)
+                .cloned()
+                .unwrap_or_else(|| u.path.clone())
+        };
         struct Pending<'a> {
             old: Option<&'a Unit>,
             new: Option<&'a Unit>,
@@ -561,8 +632,9 @@ impl Scorer {
                 if o.is_some() && n.is_some() {
                     substitute(&mut added_f, &mut removed_f);
                 }
+                let file = file_of(n.or(o).expect("side"));
                 for f in removed_f {
-                    *pool.entry((f.kind, f.sig)).or_default() += 1;
+                    *pool.entry((file.clone(), f.kind, f.sig)).or_default() += 1;
                 }
             }
             pending.push(Pending {
@@ -580,14 +652,16 @@ impl Scorer {
             ka.cmp(&kb)
         });
 
-        let base_shapes: BTreeSet<Fingerprint> = old_units
-            .iter()
-            .filter(|u| u.kind != UnitKind::Imports)
-            .map(|u| copy_shape(u, &no_renames))
-            .collect();
+        let mut base_shapes: BTreeSet<Fingerprint> = BTreeSet::new();
+        for u in old_units.iter().filter(|u| u.kind != UnitKind::Imports) {
+            base_shapes.insert(copy_shape(u, &no_renames));
+            base_shapes.extend(statement_shapes(u, &no_renames).into_iter().map(|(f, _)| f));
+        }
         let mut added_shapes: BTreeSet<Fingerprint> = BTreeSet::new();
 
         let mut unit_items: Vec<LineItem> = std::mem::take(&mut fallback_items);
+        // Parallel to `unit_items`: whether the item may count toward reach.
+        let mut reach_ok: Vec<bool> = vec![false; unit_items.len()];
         let mut transitions = Vec::new();
         let mut removal_left = p.removal_cap;
         let mut new_edges: BTreeSet<(String, String)> = BTreeSet::new();
@@ -596,13 +670,23 @@ impl Scorer {
             if pd.pairing == PairingKind::Added {
                 let n = pd.new.expect("new");
                 let s = copy_shape(n, &renames);
-                duplicate = node_count(&n.node) >= p.duplicate_min_nodes
-                    && (input.known.contains(&s)
-                        || base_shapes.contains(&s)
-                        || added_shapes.contains(&s));
+                let known = |f: &Fingerprint| {
+                    input.known.contains(f) || base_shapes.contains(f) || added_shapes.contains(f)
+                };
+                let exact_copy = known(&s);
+                // Near copy: most of the unit's statements (by size) already exist elsewhere.
+                let stmts = statement_shapes(n, &renames);
+                let total: u32 = stmts.iter().map(|(_, m)| m).sum();
+                let seen: u32 = stmts.iter().filter(|(f, _)| known(f)).map(|(_, m)| m).sum();
+                let near_copy =
+                    stmts.len() >= 4 && total > 0 && seen * 1000 >= total * NEAR_COPY_PERMILLE;
+                duplicate =
+                    node_count(&n.node) >= p.duplicate_min_nodes && (exact_copy || near_copy);
                 added_shapes.insert(s);
+                added_shapes.extend(stmts.into_iter().map(|(f, _)| f));
             }
             let mut net_added = Vec::new();
+            let mut moved_in = 0u32;
             if !duplicate && pd.pairing != PairingKind::Moved {
                 let path = pd.new.map(|u| u.path.clone()).unwrap_or_default();
                 for f in &pd.added_f {
@@ -611,8 +695,11 @@ impl Scorer {
                     {
                         continue;
                     }
-                    match pool.get_mut(&(f.kind, f.sig.clone())) {
-                        Some(c) if *c > 0 => *c -= 1,
+                    match pool.get_mut(&(path.clone(), f.kind, f.sig.clone())) {
+                        Some(c) if *c > 0 => {
+                            *c -= 1;
+                            moved_in += 1;
+                        }
                         _ => net_added.push(f.clone()),
                     }
                 }
@@ -638,6 +725,10 @@ impl Scorer {
                 net_added,
                 new_statements,
                 duplicate,
+                recently_added: pd.pairing == PairingKind::Removed
+                    && pd.old.is_some_and(|o| {
+                        input.recently_added.contains(&copy_shape(o, &no_renames))
+                    }),
             };
             let mut a = self.assessor.assess(&change, p);
             if a.kind == ItemKind::Removed {
@@ -655,7 +746,17 @@ impl Scorer {
                     }
                 }
             }
+            if moved_in > 0 {
+                a.reasons.push(Reason {
+                    line: pd.new.map(|u| u.line),
+                    text: format!(
+                        "{moved_in} features moved from elsewhere in this file (not new)"
+                    ),
+                    points_milli: 0,
+                });
+            }
             let unit = pd.new.or(pd.old).expect("side");
+            reach_ok.push(!unit.is_test && !unit.language.is_markup());
             transitions.push(UnitTransition {
                 path: unit.path.clone(),
                 unit: unit.key.clone(),
@@ -705,12 +806,17 @@ impl Scorer {
         }
 
         // Reach across modules with new behaviour.
-        let modules: BTreeSet<&str> = unit_items
-            .iter()
-            .filter(|i| {
-                matches!(i.kind, ItemKind::Added | ItemKind::BehaviourChange) && i.points_milli > 0
-            })
-            .map(|i| parent_dir(&i.path))
+        // Only production code counts, and each module must carry a real share of it.
+        let mut per_module: BTreeMap<&str, i64> = BTreeMap::new();
+        for (i, ok) in unit_items.iter().zip(&reach_ok) {
+            if *ok && matches!(i.kind, ItemKind::Added | ItemKind::BehaviourChange) {
+                *per_module.entry(parent_dir(&i.path)).or_default() += i.points_milli;
+            }
+        }
+        let modules: Vec<&str> = per_module
+            .into_iter()
+            .filter(|(_, pts)| *pts >= p.reach_min_module as i64)
+            .map(|(m, _)| m)
             .collect();
         let mut reach_items = Vec::new();
         if modules.len() > 1 {
@@ -1160,11 +1266,149 @@ impl Store {
 
     #[test]
     fn oversized_file_scores_zero() {
-        let big = format!("export const data = [{}];", "1,".repeat(600_000));
+        let big: String = (0..60_000)
+            .map(|i| format!("export const value{i} = {i};\n"))
+            .collect();
         let r = run(vec![change("src/data.js", None, Some(&big))]);
         assert_eq!(r.total_milli, 0);
         assert_eq!(r.items[0].kind, ItemKind::Ignored);
-        assert_eq!(r.items[0].reasons[0].text, "too large/deep to analyse");
+        assert_eq!(r.items[0].reasons[0].text, "too large to analyse");
+    }
+
+    #[test]
+    fn file_points_have_a_ceiling() {
+        let src: String = (0..400)
+            .map(|i| {
+                format!(
+                    "pub fn f{i}(x: u32) -> u32 {{ if x > {i} {{ return g{i}(x); }} h{i}(x) }}\n"
+                )
+            })
+            .collect();
+        let r = run(vec![change("src/big.rs", None, Some(&src))]);
+        assert!(
+            r.total_milli <= ScoringProfile::default().max_points_per_file,
+            "{}",
+            r.total_milli
+        );
+    }
+
+    #[test]
+    fn near_copy_is_duplicate() {
+        let orig = "pub fn report(xs: &[u32]) -> u32 { let mut t = 0; for x in xs { if *x > 10 { t += x; } } let a = load_a(t); render_a(a); audit(t); notify(t); t }";
+        let copy = "pub fn report2(ys: &[u32]) -> u32 { let mut s = 0; for y in ys { if *y > 10 { s += y; } } let a = load_b(s); render_b(a); audit(s); notify(s); log(1); s }";
+        let input = ScoreInput {
+            changes: vec![change("src/b.rs", None, Some(copy))],
+            known: known_shapes(
+                &[("src/a.rs".into(), orig.as_bytes().to_vec())],
+                &Default::default(),
+                &ScoringProfile::default(),
+            ),
+            ..Default::default()
+        };
+        let r = score(&input);
+        assert_eq!(scored(&r)[0].kind, ItemKind::Duplicate, "{:#?}", r.items);
+    }
+
+    #[test]
+    fn unrelated_deletion_does_not_cancel_a_feature() {
+        let legacy: String = (0..10)
+            .map(|i| format!("pub fn old{i}(w: &mut Q, n: u8) -> Result<u8, E> {{ while w.is_empty() == false {{ let t = w.take(); if t == n {{ return Err(E::Gone({i})); }} }} w.push(n * {i}); Ok(n) }}\n"))
+            .collect();
+        let feature = "pub fn search(v: &mut Vec<u32>, q: u32) -> Result<u32, E> { if v.is_empty() { return Err(E::Empty); } v.push(q); Ok(q) }";
+        let alone = run(vec![change("src/search.rs", None, Some(feature))]);
+        let both = run(vec![
+            change("src/search.rs", None, Some(feature)),
+            change("src/legacy.rs", Some(&legacy), None),
+        ]);
+        let pts = |r: &ScoreReport| {
+            r.items
+                .iter()
+                .find(|i| i.unit.as_deref() == Some("search"))
+                .map(|i| i.points_milli)
+                .unwrap()
+        };
+        assert_eq!(pts(&alone), pts(&both), "{:#?}", both.items);
+    }
+
+    #[test]
+    fn cancelled_logic_is_explained() {
+        let old = "pub fn handle(x: u32) -> u32 { let y = if x > 10 { x - 10 } else if x > 5 { x - 5 } else { x }; log(y); y * 2 }";
+        let new = "fn shrink(x: u32) -> u32 { if x > 10 { x - 10 } else if x > 5 { x - 5 } else { x } }\npub fn handle(x: u32) -> u32 { let y = shrink(x); log(y); y * 2 }";
+        let r = run(vec![change("src/a.rs", Some(old), Some(new))]);
+        let texts: Vec<&str> = r
+            .items
+            .iter()
+            .flat_map(|i| &i.reasons)
+            .map(|x| x.text.as_str())
+            .collect();
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("moved from elsewhere in this file")),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn deep_chain_uses_fallback_not_zero() {
+        let routes: String = (0..260)
+            .map(|i| format!("\n        .route(\"/r{i}\", h{i})"))
+            .collect();
+        let old = format!("pub fn router() -> R {{ R::new(){routes} }}\n");
+        let new = format!("{old}pub fn extra(x: u32) -> u32 {{ if x > 1 {{ 2 }} else {{ 3 }} }}\n");
+        let r = run(vec![change("src/routes.rs", Some(&old), Some(&new))]);
+        assert_eq!(r.items[0].kind, ItemKind::Fallback, "{:#?}", r.items);
+        assert!(r.total_milli > 0);
+    }
+
+    #[test]
+    fn removal_credit_not_paid_for_recently_added_code() {
+        let old = "fn a(x: u32) -> u32 { if x > 1 { return 1; } x }\nfn b(x: u32) -> u32 { if x > 2 { return 2; } x }\n";
+        let spec_units = known_shapes(
+            &[("src/a.rs".into(), old.as_bytes().to_vec())],
+            &Default::default(),
+            &ScoringProfile::default(),
+        );
+        let input = ScoreInput {
+            changes: vec![change("src/a.rs", Some(old), Some(""))],
+            recently_added: spec_units,
+            ..Default::default()
+        };
+        assert_eq!(score(&input).total_milli, 0);
+    }
+
+    #[test]
+    fn units_without_features_earn_no_removal_credit() {
+        let r = run(vec![change(
+            "src/a.rs",
+            Some("const A: u8 = 1;\nfn x() {}\n"),
+            Some(""),
+        )]);
+        assert_eq!(r.total_milli, 0, "{:#?}", r.items);
+    }
+
+    #[test]
+    fn macro_arguments_are_visible() {
+        let r = run(vec![change(
+            "src/a.rs",
+            Some("pub fn v(n: usize) -> Vec<usize> { vec![0; n] }"),
+            Some("pub fn v(n: usize) -> Vec<usize> { vec![0, n] }"),
+        )]);
+        assert!(r.total_milli > 0, "{:#?}", r.items);
+    }
+
+    #[test]
+    fn large_change_scores_quickly() {
+        let old: String = (0..1500).map(|i| format!("fn a{i}(x: u32) -> u32 {{ let y = x + {i}; if y > 3 {{ k{i}(y) }} else {{ y }} }}\n")).collect();
+        let new: String = (0..1500)
+            .map(|i| format!("fn b{i}(z: u64) -> u64 {{ let w = z * {i}; m{i}(w); n{i}(w); w }}\n"))
+            .collect();
+        let t = std::time::Instant::now();
+        run(vec![
+            change("src/old.rs", Some(&old), None),
+            change("src/new.rs", None, Some(&new)),
+        ]);
+        assert!(t.elapsed().as_secs() < 8, "{:?}", t.elapsed());
     }
 
     #[test]

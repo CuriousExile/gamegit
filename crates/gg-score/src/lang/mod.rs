@@ -59,6 +59,8 @@ pub struct FeatureRules {
     /// `(kind, callee field)`.
     pub call_kinds: &'static [(&'static str, &'static str)],
     pub macro_kinds: &'static [&'static str],
+    /// Ubiquitous conversions and accessors (`clone`, `len`, `int64`): not integration.
+    pub plumbing: &'static [&'static str],
     /// `(parent kind or "*", field)`: every child of that field is a parameter.
     pub param_fields: &'static [(&'static str, &'static str)],
     /// `(kind, name field)` for struct/class fields.
@@ -126,6 +128,8 @@ pub struct LangSpec {
     pub literal_kinds: &'static [&'static str],
     /// Nodes whose children order is irrelevant (import lists).
     pub unordered_kinds: &'static [&'static str],
+    /// Raw token sequences (macro arguments) whose separators are kept.
+    pub token_tree_kinds: &'static [&'static str],
     /// Blocks that become their only child when that child is an expression.
     pub single_expr_block_kinds: &'static [&'static str],
     /// Blocks that become their only child whatever it is (`if (a) { b() }` ≡ `if (a) b()`).

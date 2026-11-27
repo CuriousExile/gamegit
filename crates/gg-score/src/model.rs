@@ -79,6 +79,10 @@ pub struct ScoreInput {
     /// Prior raw milli-points per group key (caller filters by author and window).
     pub history: BTreeMap<String, u64>,
     pub rules: RepoRules,
+    /// Unit shapes added or restored within the history window: deleting
+    /// them again earns no removal credit (no toggle farming).
+    #[serde(default)]
+    pub recently_added: BTreeSet<Fingerprint>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

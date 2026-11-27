@@ -25,13 +25,19 @@ pub struct ScoringProfile {
     pub fallback_cap_per_file: u64,
     pub reach_step_permille: u64,
     pub reach_cap_permille: u64,
+    /// Minimum production-code points (milli) a module needs to count toward reach.
+    pub reach_min_module: u64,
     /// Segments `(upper bound in raw milli, slope ‰)`, ascending; last bound is `u64::MAX`.
     pub curve: Vec<(u64, u64)>,
     pub history_window_days: u32,
     pub duplicate_min_nodes: u32,
     pub similarity_permille: u64,
+    /// Budget of unit-pair similarity comparisons per change.
+    pub max_similarity_pairs: u64,
     pub max_file_bytes: usize,
     pub max_depth: usize,
+    /// Ceiling for one file's cumulative value (milli), history included.
+    pub max_points_per_file: u64,
 }
 
 impl Default for ScoringProfile {
@@ -54,6 +60,7 @@ impl Default for ScoringProfile {
             fallback_cap_per_file: 10_000,
             reach_step_permille: 100,
             reach_cap_permille: 1500,
+            reach_min_module: 3000,
             curve: vec![
                 (15_000, 1000),
                 (60_000, 600),
@@ -63,13 +70,16 @@ impl Default for ScoringProfile {
             history_window_days: 14,
             duplicate_min_nodes: 12,
             similarity_permille: 600,
+            max_similarity_pairs: 200_000,
             max_file_bytes: 1_000_000,
             max_depth: 400,
+            max_points_per_file: 100_000,
         }
     }
 }
 
-/// Piecewise-linear concave value of `raw` milli-points (diminishing returns).
+/// Piecewise-linear concave value of `raw` milli-points (diminishing returns),
+/// never above `max_points_per_file`.
 pub fn curve(profile: &ScoringProfile, raw: u64) -> u64 {
     let mut out: u128 = 0;
     let mut lower: u64 = 0;
@@ -81,7 +91,8 @@ pub fn curve(profile: &ScoringProfile, raw: u64) -> u64 {
         out += span as u128 * slope as u128 / 1000;
         lower = upper;
     }
-    out.min(u64::MAX as u128) as u64
+    // A file's cumulative value is capped (history included), so no single file can dominate.
+    out.min(profile.max_points_per_file as u128) as u64
 }
 
 #[cfg(test)]
