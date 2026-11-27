@@ -1,12 +1,16 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use gg_store::TokenInfo;
 use serde::{Deserialize, Serialize};
 
-use crate::{auth::{self, CurrentUser}, error::ApiError, state::AppState};
+use crate::{
+    auth::{self, CurrentUser},
+    error::ApiError,
+    state::AppState,
+};
 
 #[derive(Serialize)]
 pub struct TokenDto {
@@ -18,7 +22,12 @@ pub struct TokenDto {
 
 impl From<TokenInfo> for TokenDto {
     fn from(t: TokenInfo) -> Self {
-        TokenDto { id: t.id, name: t.name, created_at: t.created_at, last_used_at: t.last_used_at }
+        TokenDto {
+            id: t.id,
+            name: t.name,
+            created_at: t.created_at,
+            last_used_at: t.last_used_at,
+        }
     }
 }
 
@@ -34,8 +43,18 @@ pub struct Created {
     token: String,
 }
 
-pub async fn list(State(st): State<AppState>, CurrentUser(u): CurrentUser) -> Result<Json<Vec<TokenDto>>, ApiError> {
-    Ok(Json(st.store.list_tokens(u.id).await?.into_iter().map(Into::into).collect()))
+pub async fn list(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+) -> Result<Json<Vec<TokenDto>>, ApiError> {
+    Ok(Json(
+        st.store
+            .list_tokens(u.id)
+            .await?
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    ))
 }
 
 pub async fn create(
@@ -49,9 +68,24 @@ pub async fn create(
     }
     let (token, hash) = auth::new_token();
     let id = st.store.create_token(u.id, name, &hash).await?;
-    Ok((StatusCode::CREATED, Json(Created { id, name: name.to_string(), token })))
+    Ok((
+        StatusCode::CREATED,
+        Json(Created {
+            id,
+            name: name.to_string(),
+            token,
+        }),
+    ))
 }
 
-pub async fn remove(State(st): State<AppState>, CurrentUser(u): CurrentUser, Path(id): Path<i64>) -> Result<StatusCode, ApiError> {
-    if st.store.delete_token(u.id, id).await? { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::not_found()) }
+pub async fn remove(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    if st.store.delete_token(u.id, id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
 }

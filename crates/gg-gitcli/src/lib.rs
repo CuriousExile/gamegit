@@ -49,21 +49,29 @@ impl GitCliBackend {
         if let Some(p) = protocol {
             c.env("GIT_PROTOCOL", p);
         }
-        c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        c.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         c
     }
 
     async fn run(&self, mut c: Command) -> Result<Vec<u8>, GitError> {
         let out = c.output().await?;
         if !out.status.success() {
-            return Err(GitError::Process(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+            return Err(GitError::Process(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
         }
         Ok(out.stdout)
     }
 }
 
 fn ensure_repo(repo: &Path) -> Result<(), GitError> {
-    if repo.join("objects").is_dir() { Ok(()) } else { Err(GitError::NotFound) }
+    if repo.join("objects").is_dir() {
+        Ok(())
+    } else {
+        Err(GitError::NotFound)
+    }
 }
 
 fn svc_cmd(svc: Service) -> &'static str {
@@ -77,7 +85,11 @@ fn svc_cmd(svc: Service) -> &'static str {
 impl GitBackend for GitCliBackend {
     async fn init_bare(&self, repo: &Path, default_branch: &str) -> Result<(), GitError> {
         let mut c = self.cmd(None);
-        c.arg("init").arg("--quiet").arg("--bare").arg(format!("--initial-branch={default_branch}")).arg(repo);
+        c.arg("init")
+            .arg("--quiet")
+            .arg("--bare")
+            .arg(format!("--initial-branch={default_branch}"))
+            .arg(repo);
         self.run(c).await?;
         Ok(())
     }
@@ -85,30 +97,57 @@ impl GitBackend for GitCliBackend {
     async fn list_refs(&self, repo: &Path) -> Result<Vec<RefEntry>, GitError> {
         ensure_repo(repo)?;
         let mut c = self.cmd(None);
-        c.arg("--git-dir").arg(repo).args(["for-each-ref", "--format=%(objectname) %(refname)", "refs/"]);
+        c.arg("--git-dir").arg(repo).args([
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/",
+        ]);
         let out = self.run(c).await?;
         let text = String::from_utf8(out).map_err(|e| GitError::Protocol(e.to_string()))?;
         let mut refs = Vec::new();
         for line in text.lines() {
-            let (oid, name) = line.split_once(' ').ok_or_else(|| GitError::Protocol(format!("bad ref line {line:?}")))?;
-            let oid: ObjectId = oid.parse().map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))?;
-            refs.push(RefEntry { name: name.to_string(), oid });
+            let (oid, name) = line
+                .split_once(' ')
+                .ok_or_else(|| GitError::Protocol(format!("bad ref line {line:?}")))?;
+            let oid: ObjectId = oid
+                .parse()
+                .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))?;
+            refs.push(RefEntry {
+                name: name.to_string(),
+                oid,
+            });
         }
         refs.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(refs)
     }
 
-    async fn advertise(&self, repo: &Path, svc: Service, protocol: Option<&str>) -> Result<Vec<u8>, GitError> {
+    async fn advertise(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+    ) -> Result<Vec<u8>, GitError> {
         ensure_repo(repo)?;
         let mut c = self.cmd(protocol);
-        c.arg(svc_cmd(svc)).args(["--stateless-rpc", "--advertise-refs"]).arg(repo);
+        c.arg(svc_cmd(svc))
+            .args(["--stateless-rpc", "--advertise-refs"])
+            .arg(repo);
         self.run(c).await
     }
 
-    async fn serve(&self, repo: &Path, svc: Service, protocol: Option<&str>, mut input: BoxRead) -> Result<BoxRead, GitError> {
+    async fn serve(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+        mut input: BoxRead,
+    ) -> Result<BoxRead, GitError> {
         ensure_repo(repo)?;
         let mut c = self.cmd(protocol);
-        c.arg(svc_cmd(svc)).arg("--stateless-rpc").arg(repo).stdin(Stdio::piped());
+        c.arg(svc_cmd(svc))
+            .arg("--stateless-rpc")
+            .arg(repo)
+            .stdin(Stdio::piped());
         let mut child = c.spawn()?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
@@ -126,7 +165,10 @@ impl GitBackend for GitCliBackend {
             let _ = stderr.read_to_end(&mut err).await;
             match child.wait().await {
                 Ok(status) if status.success() => {}
-                Ok(status) => tracing::warn!("{name} exited with {status}: {}", String::from_utf8_lossy(&err).trim()),
+                Ok(status) => tracing::warn!(
+                    "{name} exited with {status}: {}",
+                    String::from_utf8_lossy(&err).trim()
+                ),
                 Err(e) => tracing::warn!("{name} wait failed: {e}"),
             }
         });

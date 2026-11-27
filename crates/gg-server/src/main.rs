@@ -5,7 +5,10 @@ use clap::{Parser, Subcommand};
 use gg_server::{auth, config, state};
 
 #[derive(Parser)]
-#[command(name = "gamegit", about = "Gamegit — a self-hosted git platform where developers are players")]
+#[command(
+    name = "gamegit",
+    about = "Gamegit — a self-hosted git platform where developers are players"
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -50,7 +53,9 @@ enum AdminCmd {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
         .init();
     let cli = Cli::parse();
     match cli.cmd {
@@ -68,9 +73,19 @@ async fn main() -> anyhow::Result<()> {
             store.migrate().await?;
             tracing::info!("migrations applied");
         }
-        Cmd::Admin { cmd: AdminCmd::CreateUser { config, username, email, password, admin } } => {
+        Cmd::Admin {
+            cmd:
+                AdminCmd::CreateUser {
+                    config,
+                    username,
+                    email,
+                    password,
+                    admin,
+                },
+        } => {
             let cfg = config::Config::load(&config)?;
-            gg_server::slug::validate(&username.to_lowercase()).map_err(|e| anyhow::anyhow!(e.message))?;
+            gg_server::slug::validate(&username.to_lowercase())
+                .map_err(|e| anyhow::anyhow!(e.message))?;
             let store = gg_store::Store::connect(&cfg.database_url).await?;
             store.migrate().await?;
             let user = store
@@ -82,7 +97,10 @@ async fn main() -> anyhow::Result<()> {
                     is_admin: admin,
                 })
                 .await?;
-            println!("created user {} (id {}, admin: {})", user.username, user.id, user.is_admin);
+            println!(
+                "created user {} (id {}, admin: {})",
+                user.username, user.id, user.is_admin
+            );
         }
     }
     Ok(())

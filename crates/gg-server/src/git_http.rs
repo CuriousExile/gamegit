@@ -3,15 +3,15 @@
 use std::{collections::HashMap, io};
 
 use axum::{
+    Router,
     body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Router,
 };
 use futures_util::TryStreamExt;
-use gg_backend::{diff_refs, BoxRead, Service};
+use gg_backend::{BoxRead, Service, diff_refs};
 use gg_store::{Repository, Role, User};
 use tokio::io::AsyncReadExt;
 use tokio_util::io::StreamReader;
@@ -26,12 +26,20 @@ pub fn routes() -> Router<AppState> {
 }
 
 fn plain(status: StatusCode, msg: &str) -> Response {
-    (status, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], format!("{msg}\n")).into_response()
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        format!("{msg}\n"),
+    )
+        .into_response()
 }
 
 fn challenge() -> Response {
     let mut r = plain(StatusCode::UNAUTHORIZED, "authentication required");
-    r.headers_mut().insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"gamegit\""));
+    r.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        HeaderValue::from_static("Basic realm=\"gamegit\""),
+    );
     r
 }
 
@@ -42,6 +50,10 @@ fn internal(e: impl std::fmt::Display) -> Response {
 
 /// Authenticate and authorize a git request. Unauthenticated requests always get 401 (even for
 /// unknown repositories); authenticated users without access to the project get 404.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error is the HTTP response itself, returned once per request"
+)]
 async fn authorize(
     st: &AppState,
     headers: &HeaderMap,
@@ -49,14 +61,18 @@ async fn authorize(
     repo_git: &str,
     svc: Service,
 ) -> Result<(Repository, User), Response> {
-    let Some((username, secret)) = auth::parse_basic(headers) else { return Err(challenge()) };
+    let Some((username, secret)) = auth::parse_basic(headers) else {
+        return Err(challenge());
+    };
     let user = match auth::check_basic(st, &username, &secret).await {
         Ok(Some(u)) => u,
         Ok(None) => return Err(challenge()),
         Err(e) => return Err(internal(e.message)),
     };
     let not_found = || plain(StatusCode::NOT_FOUND, "repository not found");
-    let Some(repo_name) = repo_git.strip_suffix(".git") else { return Err(not_found()) };
+    let Some(repo_name) = repo_git.strip_suffix(".git") else {
+        return Err(not_found());
+    };
     let project = match st.store.project_by_slug(project).await {
         Ok(Some(p)) => p,
         Ok(None) => return Err(not_found()),
@@ -70,21 +86,32 @@ async fn authorize(
     let role = if user.is_admin {
         Some(Role::Owner)
     } else {
-        st.store.member_role(project.id, user.id).await.map_err(internal)?
+        st.store
+            .member_role(project.id, user.id)
+            .await
+            .map_err(internal)?
     };
-    let Some(role) = role else { return Err(not_found()) };
+    let Some(role) = role else {
+        return Err(not_found());
+    };
     let needed = match svc {
         Service::UploadPack => Role::Reporter,
         Service::ReceivePack => Role::Developer,
     };
     if role < needed {
-        return Err(plain(StatusCode::FORBIDDEN, "you do not have permission for this operation"));
+        return Err(plain(
+            StatusCode::FORBIDDEN,
+            "you do not have permission for this operation",
+        ));
     }
     Ok((repo, user))
 }
 
 fn protocol(headers: &HeaderMap) -> Option<String> {
-    headers.get("git-protocol").and_then(|v| v.to_str().ok()).map(str::to_string)
+    headers
+        .get("git-protocol")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
 }
 
 fn is_v2(proto: Option<&str>) -> bool {
@@ -113,7 +140,11 @@ async fn info_refs(
         Err(r) => return r,
     };
     let proto = protocol(&headers);
-    let adv = match st.git.advertise(&st.repo_dir(repo.id), svc, proto.as_deref()).await {
+    let adv = match st
+        .git
+        .advertise(&st.repo_dir(repo.id), svc, proto.as_deref())
+        .await
+    {
         Ok(a) => a,
         Err(e) => return internal(e),
     };
@@ -125,7 +156,10 @@ async fn info_refs(
     body.extend(adv);
     (
         [
-            (header::CONTENT_TYPE, format!("application/x-{}-advertisement", svc.name())),
+            (
+                header::CONTENT_TYPE,
+                format!("application/x-{}-advertisement", svc.name()),
+            ),
             (header::CACHE_CONTROL, "no-cache".to_string()),
         ],
         body,
@@ -133,11 +167,21 @@ async fn info_refs(
         .into_response()
 }
 
-async fn upload_pack(st: State<AppState>, p: Path<(String, String)>, headers: HeaderMap, body: Body) -> Response {
+async fn upload_pack(
+    st: State<AppState>,
+    p: Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     rpc(st, p, headers, body, Service::UploadPack).await
 }
 
-async fn receive_pack(st: State<AppState>, p: Path<(String, String)>, headers: HeaderMap, body: Body) -> Response {
+async fn receive_pack(
+    st: State<AppState>,
+    p: Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
     rpc(st, p, headers, body, Service::ReceivePack).await
 }
 
@@ -168,7 +212,9 @@ async fn rpc(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.eq_ignore_ascii_case("gzip") || v.eq_ignore_ascii_case("x-gzip"));
     let input: BoxRead = if gzip {
-        Box::pin(async_compression::tokio::bufread::GzipDecoder::new(tokio::io::BufReader::new(reader)))
+        Box::pin(async_compression::tokio::bufread::GzipDecoder::new(
+            tokio::io::BufReader::new(reader),
+        ))
     } else {
         Box::pin(reader)
     };
@@ -187,7 +233,11 @@ async fn rpc(
             match out.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
-                    if tx.send(Ok(Bytes::copy_from_slice(&buf[..n]))).await.is_err() {
+                    if tx
+                        .send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
@@ -202,10 +252,10 @@ async fn rpc(
             match st.git.list_refs(&dir).await {
                 Ok(after) => {
                     let updates = diff_refs(&before, &after);
-                    if !updates.is_empty() {
-                        if let Err(e) = st.store.log_ref_updates(repo.id, user.id, &updates).await {
-                            tracing::error!("logging ref updates: {e}");
-                        }
+                    if !updates.is_empty()
+                        && let Err(e) = st.store.log_ref_updates(repo.id, user.id, &updates).await
+                    {
+                        tracing::error!("logging ref updates: {e}");
                     }
                 }
                 Err(e) => tracing::error!("listing refs after push: {e}"),
@@ -213,10 +263,15 @@ async fn rpc(
         }
         drop(tx);
     });
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
     (
         [
-            (header::CONTENT_TYPE, format!("application/x-{}-result", svc.name())),
+            (
+                header::CONTENT_TYPE,
+                format!("application/x-{}-result", svc.name()),
+            ),
             (header::CACHE_CONTROL, "no-cache".to_string()),
         ],
         Body::from_stream(stream),

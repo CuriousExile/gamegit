@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use axum::{
     extract::State,
-    http::{header, Method, StatusCode, Uri},
+    http::{Method, StatusCode, Uri, header},
     response::{IntoResponse, Response},
 };
 
@@ -16,7 +16,10 @@ use crate::state::AppState;
 struct Assets;
 
 async fn load(st: &AppState, path: &str) -> Option<Cow<'static, [u8]>> {
-    if path.split('/').any(|seg| seg == ".." || seg.starts_with('.')) {
+    if path
+        .split('/')
+        .any(|seg| seg == ".." || seg.starts_with('.'))
+    {
         return None;
     }
     match &st.config.web_dir {
@@ -34,16 +37,42 @@ pub async fn serve(State(st): State<AppState>, method: Method, uri: Uri) -> Resp
     if !path.is_empty() {
         if let Some(body) = load(&st, path).await {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            let cache = if path.starts_with("assets/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-            return ([(header::CONTENT_TYPE, mime.to_string()), (header::CACHE_CONTROL, cache.to_string())], body.into_owned()).into_response();
+            let cache = if path.starts_with("assets/") {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            };
+            return (
+                [
+                    (header::CONTENT_TYPE, mime.to_string()),
+                    (header::CACHE_CONTROL, cache.to_string()),
+                ],
+                body.into_owned(),
+            )
+                .into_response();
         }
         // Asset-like paths (with an extension) are real 404s, not client routes.
-        if path.rsplit('/').next().is_some_and(|last| last.contains('.')) {
+        if path
+            .rsplit('/')
+            .next()
+            .is_some_and(|last| last.contains('.'))
+        {
             return StatusCode::NOT_FOUND.into_response();
         }
     }
     match load(&st, "index.html").await {
-        Some(body) => ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], body.into_owned()).into_response(),
-        None => (StatusCode::NOT_FOUND, "web UI not built: run `npm run build` in web/").into_response(),
+        Some(body) => (
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            body.into_owned(),
+        )
+            .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            "web UI not built: run `npm run build` in web/",
+        )
+            .into_response(),
     }
 }

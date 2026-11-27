@@ -8,7 +8,9 @@ pub fn validate(s: &str) -> Result<(), ApiError> {
     let ok = !bytes.is_empty()
         && bytes.len() <= 63
         && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
-        && bytes.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
+        && bytes.iter().all(|&c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-')
+        })
         && !s.ends_with(".git")
         && !s.contains("..");
     if ok {
@@ -30,7 +32,18 @@ mod tests {
             assert!(validate(good).is_ok(), "{good}");
         }
         let long = "a".repeat(64);
-        for bad in ["", "../x", "Foo", "a.git", "-a", ".a", "a..b", "a/b", "a b", long.as_str()] {
+        for bad in [
+            "",
+            "../x",
+            "Foo",
+            "a.git",
+            "-a",
+            ".a",
+            "a..b",
+            "a/b",
+            "a b",
+            long.as_str(),
+        ] {
             assert!(validate(bad).is_err(), "{bad}");
         }
     }

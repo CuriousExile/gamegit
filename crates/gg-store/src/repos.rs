@@ -42,11 +42,25 @@ mod tests {
     async fn duplicate_repo_name_in_project_is_conflict(pool: PgPool) {
         let store = Store::from_pool(pool);
         let u = testutil::user(&store, "alice").await;
-        let p = store.create_project("guild", "Guild", "", u.id).await.unwrap();
+        let p = store
+            .create_project("guild", "Guild", "", u.id)
+            .await
+            .unwrap();
         let r = store.create_repo(p.id, "castle").await.unwrap();
         assert_eq!(r.default_branch, "main");
-        assert!(matches!(store.create_repo(p.id, "castle").await, Err(StoreError::Conflict(_))));
-        assert_eq!(store.repo_by_name(p.id, "castle").await.unwrap().unwrap().id, r.id);
+        assert!(matches!(
+            store.create_repo(p.id, "castle").await,
+            Err(StoreError::Conflict(_))
+        ));
+        assert_eq!(
+            store
+                .repo_by_name(p.id, "castle")
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            r.id
+        );
         assert_eq!(store.repos_for_project(p.id).await.unwrap().len(), 1);
     }
 }

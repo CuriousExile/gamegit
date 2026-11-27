@@ -2,13 +2,14 @@ use crate::{Result, Store, TokenInfo, User};
 
 impl Store {
     pub async fn create_token(&self, user_id: i64, name: &str, token_hash: &[u8]) -> Result<i64> {
-        let (id,): (i64,) =
-            sqlx::query_as("INSERT INTO access_tokens (user_id, name, token_hash) VALUES ($1,$2,$3) RETURNING id")
-                .bind(user_id)
-                .bind(name)
-                .bind(token_hash)
-                .fetch_one(&self.pool)
-                .await?;
+        let (id,): (i64,) = sqlx::query_as(
+            "INSERT INTO access_tokens (user_id, name, token_hash) VALUES ($1,$2,$3) RETURNING id",
+        )
+        .bind(user_id)
+        .bind(name)
+        .bind(token_hash)
+        .fetch_one(&self.pool)
+        .await?;
         Ok(id)
     }
 
@@ -52,7 +53,11 @@ mod tests {
         let store = Store::from_pool(pool);
         let u = testutil::user(&store, "alice").await;
         let id = store.create_token(u.id, "laptop", b"hash1").await.unwrap();
-        assert!(store.list_tokens(u.id).await.unwrap()[0].last_used_at.is_none());
+        assert!(
+            store.list_tokens(u.id).await.unwrap()[0]
+                .last_used_at
+                .is_none()
+        );
         assert_eq!(store.token_user(b"hash1").await.unwrap().unwrap().id, u.id);
         let list = store.list_tokens(u.id).await.unwrap();
         assert_eq!(list.len(), 1);
