@@ -2,6 +2,7 @@
 
 pub mod index_pack;
 pub mod loose;
+pub mod maintain;
 pub mod object;
 pub mod odb;
 pub mod pack;
@@ -46,6 +47,11 @@ impl GitBackend for NativeBackend {
     async fn list_refs(&self, repo: &Path) -> Result<Vec<RefEntry>, GitError> {
         let repo = repo.to_path_buf();
         blocking(move || Repository::open(&repo)?.refs.list()).await
+    }
+
+    async fn maintain(&self, repo: &Path) -> Result<(), GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || maintain::repack(&Repository::open(&repo)?).map(|_| ())).await
     }
 
     async fn advertise(

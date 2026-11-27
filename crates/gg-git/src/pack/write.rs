@@ -8,6 +8,7 @@ use sha1::{Digest, Sha1};
 
 use crate::ObjectId;
 use crate::object::ObjectKind;
+use crate::pack::delta::create_delta;
 
 /// Pack entry header: type and size, base-128 continued.
 pub(crate) fn entry_header(type_code: u8, size: u64) -> Vec<u8> {
@@ -42,6 +43,7 @@ pub struct PackWriter<W: Write> {
     hash: Sha1,
     pos: u64,
     remaining: u32,
+    last_crc: u32,
 }
 
 impl<W: Write> PackWriter<W> {
@@ -51,6 +53,7 @@ impl<W: Write> PackWriter<W> {
             hash: Sha1::new(),
             pos: 0,
             remaining: count,
+            last_crc: 0,
         };
         let mut head = b"PACK".to_vec();
         head.extend_from_slice(&2u32.to_be_bytes());
@@ -80,6 +83,10 @@ impl<W: Write> PackWriter<W> {
         z.write_all(body)?;
         let compressed = z.finish()?;
         self.raw(&compressed)?;
+        let mut crc = crc32fast::Hasher::new();
+        crc.update(header);
+        crc.update(&compressed);
+        self.last_crc = crc.finalize();
         Ok(at)
     }
 
@@ -102,6 +109,11 @@ impl<W: Write> PackWriter<W> {
         self.entry(&h, delta)
     }
 
+    /// CRC32 of the last entry written (for the pack index).
+    pub fn last_crc(&self) -> u32 {
+        self.last_crc
+    }
+
     pub fn position(&self) -> u64 {
         self.pos
     }
@@ -118,11 +130,179 @@ impl<W: Write> PackWriter<W> {
     }
 }
 
+/// Delta search window and limits.
+const WINDOW: usize = 10;
+const MAX_DEPTH: u8 = 50;
+const MAX_DELTA_SOURCE: usize = 16 << 20;
+
+/// Writes `objects` as one pack, deltifying trees and blobs against the previous
+/// objects of the same kind in a window sorted by (kind, name hash, size). Bases
+/// are referenced by offset when `ofs_delta`, else by id. Returns the index entries.
+pub fn write_objects<W: Write>(
+    repo: &crate::repo::Repository,
+    objects: &[(ObjectId, ObjectKind)],
+    name_hashes: &std::collections::BTreeMap<ObjectId, u32>,
+    out: W,
+    ofs_delta: bool,
+) -> Result<Vec<(ObjectId, u64, u32)>, crate::GitError> {
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    let mut plain: Vec<(ObjectId, ObjectKind)> = Vec::new();
+    let mut deltable: Vec<(ObjectId, ObjectKind, u64)> = Vec::new();
+    for &(id, kind) in objects {
+        if matches!(kind, ObjectKind::Tree | ObjectKind::Blob) {
+            let size = repo.odb.kind_and_size(&id)?.map_or(0, |(_, s)| s);
+            deltable.push((id, kind, size));
+        } else {
+            plain.push((id, kind));
+        }
+    }
+    deltable.sort_by(|a, b| {
+        let ha = name_hashes.get(&a.0).copied().unwrap_or(0);
+        let hb = name_hashes.get(&b.0).copied().unwrap_or(0);
+        (a.1.type_code(), ha, std::cmp::Reverse(a.2), a.0).cmp(&(
+            b.1.type_code(),
+            hb,
+            std::cmp::Reverse(b.2),
+            b.0,
+        ))
+    });
+    let order: Vec<(ObjectId, ObjectKind)> = plain
+        .into_iter()
+        .chain(deltable.into_iter().map(|(i, k, _)| (i, k)))
+        .collect();
+    let mut pw = PackWriter::new(out, order.len() as u32)?;
+    let mut entries = Vec::with_capacity(order.len());
+    // (id, offset in this pack, data, delta depth, kind)
+    type Slot = (ObjectId, u64, Arc<Vec<u8>>, u8, ObjectKind);
+    let mut window: VecDeque<Slot> = VecDeque::new();
+    for (id, kind) in order {
+        let (real_kind, data) = repo
+            .odb
+            .read(&id)?
+            .ok_or_else(|| crate::object::bad(format!("missing object {id}")))?;
+        let mut best: Option<(Vec<u8>, usize)> = None;
+        if matches!(real_kind, ObjectKind::Tree | ObjectKind::Blob)
+            && data.len() >= 32
+            && data.len() <= MAX_DELTA_SOURCE
+        {
+            for (wi, (_, _, base, depth, k)) in window.iter().enumerate() {
+                if *k != real_kind
+                    || *depth >= MAX_DEPTH
+                    || base.len() * 4 < data.len()
+                    || data.len() * 4 < base.len()
+                {
+                    continue;
+                }
+                if let Some(d) = create_delta(base, &data)
+                    && best.as_ref().is_none_or(|(b, _)| d.len() < b.len())
+                {
+                    best = Some((d, wi));
+                }
+            }
+        }
+        let (offset, depth) = match best {
+            Some((delta, wi)) => {
+                let (base_id, base_off, _, base_depth, _) = &window[wi];
+                let off = if ofs_delta {
+                    pw.add_ofs_delta(*base_off, &delta)?
+                } else {
+                    pw.add_ref_delta(base_id, &delta)?
+                };
+                (off, base_depth + 1)
+            }
+            None => (pw.add(real_kind, &data)?, 0),
+        };
+        let _ = kind;
+        entries.push((id, offset, pw.last_crc()));
+        if matches!(real_kind, ObjectKind::Tree | ObjectKind::Blob)
+            && data.len() <= MAX_DELTA_SOURCE
+        {
+            window.push_back((id, offset, Arc::new(data), depth, real_kind));
+            if window.len() > WINDOW {
+                window.pop_front();
+            }
+        }
+    }
+    pw.finish()?;
+    Ok(entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::repo::Repository;
     use crate::testutil::{bare, git, git_raw};
+
+    #[test]
+    fn clone_pack_is_smaller_with_deltas() {
+        let tmp = tempfile::tempdir().unwrap();
+        let w = tmp.path().join("w");
+        std::fs::create_dir(&w).unwrap();
+        git(&w, &["init", "-q"]);
+        let mut text: String = (0..700)
+            .map(|i| format!("line {i:04} of a config file\n"))
+            .collect();
+        for i in 0..50 {
+            text.push_str(&format!("revision {i}\n"));
+            std::fs::write(w.join("big.txt"), &text).unwrap();
+            git(&w, &["add", "."]);
+            git(&w, &["commit", "-q", "-m", &format!("r{i}")]);
+        }
+        let repo = Repository::open(&w.join(".git")).unwrap();
+        let tip: ObjectId = git(&w, &["rev-parse", "HEAD"]).parse().unwrap();
+        let walk =
+            crate::walk::objects_to_send(&repo.odb, &[tip], &[], &Default::default()).unwrap();
+        let mut plain = Vec::new();
+        let mut pw = PackWriter::new(&mut plain, walk.objects.len() as u32).unwrap();
+        for (id, _) in &walk.objects {
+            let (k, d) = repo.odb.read(id).unwrap().unwrap();
+            pw.add(k, &d).unwrap();
+        }
+        pw.finish().unwrap();
+        let mut deltified = Vec::new();
+        write_objects(
+            &repo,
+            &walk.objects,
+            &walk.name_hashes,
+            &mut deltified,
+            true,
+        )
+        .unwrap();
+        assert!(
+            deltified.len() * 4 < plain.len(),
+            "{} vs {}",
+            deltified.len(),
+            plain.len()
+        );
+        let target = tmp.path().join("t.git");
+        bare(&target);
+        let res = git_raw(
+            &target,
+            &["index-pack", "--stdin", "--strict"],
+            Some(&deltified),
+        );
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+        // REF deltas (no ofs-delta negotiated) are valid too.
+        let mut refd = Vec::new();
+        write_objects(&repo, &walk.objects, &walk.name_hashes, &mut refd, false).unwrap();
+        let target2 = tmp.path().join("t2.git");
+        bare(&target2);
+        let res = git_raw(
+            &target2,
+            &["index-pack", "--stdin", "--strict"],
+            Some(&refd),
+        );
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
 
     #[test]
     fn written_pack_passes_git_index_pack() {

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::io::{Read, Write};
 
 use crate::object::{ObjectKind, bad, parse_tag};
-use crate::pack::write::PackWriter;
 use crate::pktline::{Pkt, SideBand, read_pkt, write_data, write_delim, write_flush, write_line};
 use crate::repo::Repository;
 use crate::walk::{ShallowSpec, WalkResult, objects_to_send};
@@ -170,21 +169,14 @@ fn tags_for(repo: &Repository, walk: &mut WalkResult) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Writes the pack for `walk` to `out`.
+/// Writes the pack for `walk` to `out` (deltified; OFS deltas when negotiated).
 pub(crate) fn write_pack(
     repo: &Repository,
     walk: &WalkResult,
     out: &mut impl Write,
+    ofs_delta: bool,
 ) -> Result<(), GitError> {
-    let mut pw = PackWriter::new(out, walk.objects.len() as u32)?;
-    for (id, _) in &walk.objects {
-        let (kind, data) = repo
-            .odb
-            .read(id)?
-            .ok_or_else(|| bad(format!("missing object {id}")))?;
-        pw.add(kind, &data)?;
-    }
-    pw.finish()?;
+    crate::pack::write::write_objects(repo, &walk.objects, &walk.name_hashes, out, ofs_delta)?;
     Ok(())
 }
 
@@ -296,6 +288,7 @@ fn fetch_v2(repo: &Repository, args: &[Vec<u8>], out: &mut impl Write) -> Result
     let mut done = false;
     let mut progress = true;
     let mut include_tag = false;
+    let mut ofs_delta = false;
     let mut spec = ShallowSpec::default();
     for a in args {
         if let Some(w) = a.strip_prefix(b"want ") {
@@ -317,6 +310,8 @@ fn fetch_v2(repo: &Repository, args: &[Vec<u8>], out: &mut impl Write) -> Result
             progress = false;
         } else if a == b"include-tag" {
             include_tag = true;
+        } else if a == b"ofs-delta" {
+            ofs_delta = true;
         } else if a.starts_with(b"deepen-")
             || a.starts_with(b"filter")
             || a.starts_with(b"want-ref")
@@ -366,7 +361,7 @@ fn fetch_v2(repo: &Repository, args: &[Vec<u8>], out: &mut impl Write) -> Result
             walk.objects.len()
         ))?;
     }
-    write_pack(repo, &walk, &mut sb)?;
+    write_pack(repo, &walk, &mut sb, ofs_delta)?;
     write_flush(out)?;
     Ok(())
 }
@@ -485,10 +480,10 @@ fn serve_v0(
                 walk.objects.len()
             ))?;
         }
-        write_pack(repo, &walk, &mut sb)?;
+        write_pack(repo, &walk, &mut sb, cap("ofs-delta"))?;
         write_flush(out)?;
     } else {
-        write_pack(repo, &walk, out)?;
+        write_pack(repo, &walk, out, cap("ofs-delta"))?;
     }
     Ok(())
 }
