@@ -77,14 +77,15 @@ impl Walk<'_> {
             }
             let is_test = in_test || (rules.is_test)(item, &attrs);
             let public = exported || (rules.is_public)(item);
+            let sep = rules.key_sep;
             let qualify = |name: &str| match prefix {
-                Some(p) => format!("{p}::{name}"),
+                Some(p) => format!("{p}{sep}{name}"),
                 None => name.to_string(),
             };
             match (rules.classify)(item) {
                 Some(UnitShape::Unit(kind, name)) => {
                     let key = qualify(&name);
-                    let last = name.rsplit("::").next().map(str::to_string);
+                    let last = name.rsplit(sep).next().map(str::to_string);
                     self.push(kind, key, last, item.clone(), is_test, public);
                 }
                 Some(UnitShape::Container {
@@ -110,7 +111,13 @@ impl Walk<'_> {
                 Some(UnitShape::Transparent { field, exports }) => {
                     let inner: Vec<NNode> = match item.child(field) {
                         Some(d) => vec![d.clone()],
-                        None => item.children.clone(),
+                        // Keywords and punctuation of the wrapper are not items.
+                        None => item
+                            .children
+                            .iter()
+                            .filter(|c| !c.children.is_empty() || (rules.classify)(c).is_some())
+                            .cloned()
+                            .collect(),
                     };
                     self.items(&inner, prefix, is_test, exported || exports);
                 }

@@ -1,0 +1,7 @@
+rules = [
+    "refactor < small_feature",
+    "small_feature < large_feature",
+    "copy_paste < small_feature",
+    "test_only < small_feature",
+    "clean ~ convoluted",
+]

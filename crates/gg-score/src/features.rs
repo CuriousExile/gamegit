@@ -97,16 +97,43 @@ impl Cx<'_> {
                 self.push(FeatureKind::Integration, name.clone(), n.line, name);
             }
         }
-        if fr.param_kinds.contains(&n.kind) {
-            let ty = n
-                .child("type")
-                .map(|t| self.sig_of(t))
-                .unwrap_or_else(|| self.sig_of(n));
+        for (parent, field) in fr.param_fields {
+            if *parent != "*" && *parent != n.kind {
+                continue;
+            }
+            if let Some(list) = n.child(field) {
+                for p in &list.children {
+                    let ty = p
+                        .child("type")
+                        .map(|t| self.sig_of(t))
+                        .unwrap_or_else(|| self.sig_of(p));
+                    self.push(
+                        FeatureKind::Data,
+                        format!("param:{ty}"),
+                        p.line,
+                        "parameter".into(),
+                    );
+                }
+            }
+        }
+        for (if_kind, field) in fr.else_fields {
+            if *if_kind == n.kind
+                && let Some(alt) = n.child(field).filter(|a| a.kind != *if_kind)
+            {
+                self.push(
+                    FeatureKind::Outcome,
+                    format!("else:{}", self.sig_of(alt)),
+                    alt.line,
+                    "else".into(),
+                );
+            }
+        }
+        if fr.statement_kinds.contains(&n.kind) {
             self.push(
-                FeatureKind::Data,
-                format!("param:{ty}"),
+                FeatureKind::Statement,
+                self.sig_of(n),
                 n.line,
-                "parameter".into(),
+                "statement".into(),
             );
         }
         if let Some((_, field)) = fr.field_kinds.iter().find(|(k, _)| *k == n.kind) {
@@ -131,17 +158,28 @@ impl Cx<'_> {
             }
         }
         if let Some((_, field)) = fr.variant_kinds.iter().find(|(k, _)| *k == n.kind) {
-            let name = n
-                .child(field)
-                .and_then(|c| c.first_text())
-                .unwrap_or("")
-                .to_string();
-            self.push(
-                FeatureKind::Surface,
-                format!("variant:{name}"),
-                n.line,
-                format!("variant {name}"),
-            );
+            let members: Vec<&NNode> = if *field == "*" {
+                n.children.iter().collect()
+            } else {
+                vec![n]
+            };
+            for m in members {
+                let name_node = if *field == "*" {
+                    Some(m)
+                } else {
+                    m.child(field)
+                };
+                let name = name_node
+                    .and_then(|c| c.first_text())
+                    .unwrap_or("")
+                    .to_string();
+                self.push(
+                    FeatureKind::Surface,
+                    format!("variant:{name}"),
+                    m.line,
+                    format!("member {name}"),
+                );
+            }
         }
         if let Some(p) = parent
             && fr.block_kinds.contains(&p.kind)
@@ -177,11 +215,17 @@ pub fn callee(n: &NNode, spec: &LangSpec) -> Option<String> {
 
 /// All features of a unit. `renames` maps new names to old ones (see matching).
 pub fn measure(spec: &LangSpec, unit: &Unit, renames: &Renames) -> Vec<Feature> {
-    let tail = unit
-        .node
-        .child("body")
-        .and_then(|b| b.children.last())
-        .map(|t| t as *const NNode);
+    // Descend through blocks to the body's final statement.
+    let tail = unit.node.child("body").map(|body| {
+        let mut t = body;
+        while spec.features.block_kinds.contains(&t.kind) || t.kind.ends_with("block") {
+            match t.children.last() {
+                Some(last) => t = last,
+                None => break,
+            }
+        }
+        t as *const NNode
+    });
     let mut cx = Cx {
         tail,
         spec,
@@ -315,6 +359,14 @@ mod tests {
         assert_eq!(count(&f, FeatureKind::Outcome), 0, "{f:#?}");
         let g = feats("fn f(x: u8) -> u8 { if x > 1 { return 0; } return x; }");
         assert_eq!(count(&g, FeatureKind::Outcome), 2, "{g:#?}");
+    }
+
+    #[test]
+    fn loops_are_not_outcomes() {
+        let f = feats(
+            "fn f(xs: &[u8]) -> u32 { let mut t = 0; for x in xs { t += *x as u32; } while t > 9 { t -= 1; } loop { break; } t }",
+        );
+        assert_eq!(count(&f, FeatureKind::Outcome), 1, "{f:#?}"); // only the break
     }
 
     #[test]

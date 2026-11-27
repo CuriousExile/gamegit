@@ -1029,11 +1029,13 @@ impl Store {
         let src = "pub fn check(x: u32) -> bool { if x > 3 { return true; } match x { 0 => false, _ => verify(x) } }";
         let code = run(vec![change("src/a.rs", None, Some(src))]);
         let test = run(vec![change("tests/a.rs", None, Some(src))]);
+        // The test multiplier applies to raw value, before the per-file curve.
+        let code_raw: u64 = code.groups.values().sum();
         assert!(
-            test.total_milli * 100 <= code.total_milli * 15,
-            "{} vs {}",
+            test.total_milli * 100 <= code_raw * 15,
+            "{} vs raw {}",
             test.total_milli,
-            code.total_milli
+            code_raw
         );
         assert!(test.total_milli > 0);
     }
