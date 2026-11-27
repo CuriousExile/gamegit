@@ -116,6 +116,9 @@ pub trait GitBackend: Send + Sync {
         svc: Service,
         protocol: Option<&str>,
     ) -> Result<Vec<u8>, GitError>;
+    /// Repacks the repository into one pack. Unreachable objects are kept.
+    /// The caller must hold the repository's push lock.
+    async fn maintain(&self, repo: &Path) -> Result<(), GitError>;
     /// Stateless-RPC request/response, streamed in both directions.
     async fn serve(
         &self,

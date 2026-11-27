@@ -83,6 +83,128 @@ pub fn apply_delta(base: &[u8], delta: &[u8]) -> Result<Vec<u8>, GitError> {
     Ok(out)
 }
 
+const BLOCK: usize = 16;
+
+fn hash16(b: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &x in b {
+        h ^= x as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn write_size(out: &mut Vec<u8>, mut n: u64) {
+    loop {
+        let b = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+fn flush_insert(out: &mut Vec<u8>, pending: &[u8]) {
+    for chunk in pending.chunks(127) {
+        out.push(chunk.len() as u8);
+        out.extend_from_slice(chunk);
+    }
+}
+
+fn emit_copy(out: &mut Vec<u8>, mut offset: usize, mut len: usize) {
+    while len > 0 {
+        let n = len.min(0xff_ffff);
+        let mut op = 0x80u8;
+        let mut args = Vec::with_capacity(7);
+        for i in 0..4 {
+            let b = ((offset >> (8 * i)) & 0xff) as u8;
+            if b != 0 {
+                op |= 1 << i;
+                args.push(b);
+            }
+        }
+        for i in 0..3 {
+            let b = ((n >> (8 * i)) & 0xff) as u8;
+            if b != 0 {
+                op |= 0x10 << i;
+                args.push(b);
+            }
+        }
+        out.push(op);
+        out.extend_from_slice(&args);
+        offset += n;
+        len -= n;
+    }
+}
+
+/// A delta turning `base` into `target`, or `None` when it would not be at most
+/// about half the size of `target` (storing the object whole is then better).
+pub fn create_delta(base: &[u8], target: &[u8]) -> Option<Vec<u8>> {
+    if base.len() < BLOCK || target.len() < BLOCK || base.len() > u32::MAX as usize {
+        return None;
+    }
+    let mut index: std::collections::HashMap<u64, Vec<u32>> =
+        std::collections::HashMap::with_capacity(base.len() / BLOCK + 1);
+    for start in (0..=base.len() - BLOCK).step_by(BLOCK) {
+        let v = index
+            .entry(hash16(&base[start..start + BLOCK]))
+            .or_default();
+        if v.len() < 32 {
+            v.push(start as u32);
+        }
+    }
+    let limit = target.len() / 2 + 32;
+    let mut out = Vec::with_capacity(limit.min(1 << 20));
+    write_size(&mut out, base.len() as u64);
+    write_size(&mut out, target.len() as u64);
+    let mut pending: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < target.len() {
+        let (mut best_len, mut best_off) = (0usize, 0usize);
+        if i + BLOCK <= target.len()
+            && let Some(cands) = index.get(&hash16(&target[i..i + BLOCK]))
+        {
+            for &off in cands {
+                let off = off as usize;
+                let n = base[off..]
+                    .iter()
+                    .zip(&target[i..])
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                if n > best_len {
+                    best_len = n;
+                    best_off = off;
+                }
+            }
+        }
+        if best_len >= BLOCK {
+            // Grow the match backwards over bytes queued for insertion.
+            let mut back = 0;
+            while back < pending.len()
+                && best_off > back
+                && base[best_off - back - 1] == target[i - back - 1]
+            {
+                back += 1;
+            }
+            pending.truncate(pending.len() - back);
+            flush_insert(&mut out, &pending);
+            pending.clear();
+            emit_copy(&mut out, best_off - back, best_len + back);
+            i += best_len;
+        } else {
+            pending.push(target[i]);
+            i += 1;
+        }
+        if out.len() + pending.len() > limit {
+            return None;
+        }
+    }
+    flush_insert(&mut out, &pending);
+    (out.len() <= limit).then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +228,60 @@ mod tests {
     #[test]
     fn apply_delta_copy_and_insert() {
         assert_eq!(apply_delta(b"abcdefgh", &sample()).unwrap(), b"cdeXYa");
+    }
+
+    /// Small deterministic generator (no external crates needed).
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+    }
+
+    #[test]
+    fn delta_roundtrip_property() {
+        let mut r = Lcg(42);
+        for case in 0..200 {
+            let len = (r.next() % 5000) as usize + 1;
+            let base: Vec<u8> = (0..len).map(|_| (r.next() % 7) as u8 + b'a').collect();
+            let mut target = base.clone();
+            for _ in 0..(r.next() % 12) {
+                let at = (r.next() as usize) % (target.len() + 1);
+                match r.next() % 3 {
+                    0 => {
+                        let n = (r.next() % 40) as usize;
+                        let ins: Vec<u8> = (0..n).map(|_| (r.next() % 26) as u8 + b'A').collect();
+                        target.splice(at..at, ins);
+                    }
+                    1 => {
+                        let end = (at + (r.next() % 60) as usize).min(target.len());
+                        target.drain(at..end);
+                    }
+                    _ => {
+                        if at < target.len() {
+                            target[at] = b'#';
+                        }
+                    }
+                }
+            }
+            if let Some(d) = create_delta(&base, &target) {
+                assert_eq!(apply_delta(&base, &d).unwrap(), target, "case {case}");
+                assert!(d.len() <= target.len() / 2 + 32);
+            }
+        }
+        // Mostly-equal large buffers must delta well.
+        let base: Vec<u8> = (0..20_000u32)
+            .flat_map(|i| format!("{i:08}\n").into_bytes())
+            .collect();
+        let mut target = base.clone();
+        target.extend_from_slice(b"appended line\n");
+        let d = create_delta(&base, &target).expect("delta");
+        assert!(d.len() < 200, "{}", d.len());
+        assert_eq!(apply_delta(&base, &d).unwrap(), target);
     }
 
     #[test]

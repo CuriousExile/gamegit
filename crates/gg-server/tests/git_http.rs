@@ -577,3 +577,20 @@ async fn native_serves_repo_written_by_git_binary(pool: PgPool) {
 async fn git_binary_serves_repo_written_natively(pool: PgPool) {
     switch_backends(pool, GitMode::Native, GitMode::GitBinary).await;
 }
+
+both_backends! {
+async fn maintain_keeps_repo_servable(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (tmp, work, url) = pushed(&s).await;
+    for i in 0..5 {
+        commit_file(&work, "grow.txt", &"line\n".repeat(100 + i)).await;
+        git_ok(&work, &["push", "-q", &url, "main"]).await;
+    }
+    let repo = s.repo_path();
+    s.state.git.maintain(&repo).await.unwrap();
+    let packs = std::fs::read_dir(repo.join("objects/pack")).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "pack")).count();
+    assert_eq!(packs, 1);
+    git_ok(&repo, &["fsck", "--strict"]).await;
+    git_ok(tmp.path(), &["clone", "-q", &url, "after"]).await;
+}
+}

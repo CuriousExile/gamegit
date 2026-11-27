@@ -300,6 +300,16 @@ impl GitBackend for GitCliBackend {
         Ok(refs)
     }
 
+    async fn maintain(&self, repo: &Path) -> Result<(), GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.cmd(None);
+        c.arg("--git-dir")
+            .arg(repo)
+            .args(["gc", "--quiet", "--prune=never"]);
+        self.run(c).await?;
+        Ok(())
+    }
+
     async fn advertise(
         &self,
         repo: &Path,

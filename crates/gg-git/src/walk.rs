@@ -17,8 +17,21 @@ pub struct ShallowSpec {
 #[derive(Clone, Debug, Default)]
 pub struct WalkResult {
     pub objects: Vec<(ObjectId, ObjectKind)>,
+    /// Path-name hash of trees and blobs (groups similar files for delta search).
+    pub name_hashes: std::collections::BTreeMap<ObjectId, u32>,
     pub new_shallow: Vec<ObjectId>,
     pub new_unshallow: Vec<ObjectId>,
+}
+
+/// git's pack name hash: later characters weigh most, whitespace ignored.
+pub fn name_hash(name: &[u8]) -> u32 {
+    let mut h: u32 = 0;
+    for &c in name {
+        if !c.is_ascii_whitespace() {
+            h = (h >> 2).wrapping_add((c as u32) << 24);
+        }
+    }
+    h
 }
 
 fn read(odb: &ObjectDb, id: &ObjectId) -> Result<(ObjectKind, Vec<u8>), GitError> {
@@ -202,6 +215,9 @@ pub fn objects_to_send(
                 if e.is_gitlink() || uninteresting.contains(&e.oid) {
                     continue;
                 }
+                out.name_hashes
+                    .entry(e.oid)
+                    .or_insert_with(|| name_hash(&e.name));
                 if e.is_tree() {
                     stack.push(e.oid);
                 } else if emitted.insert(e.oid) {
