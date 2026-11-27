@@ -1,12 +1,12 @@
 //! Passwords, tokens and request authentication.
 
 use argon2::{
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
     Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
 };
 use axum::{
     extract::FromRequestParts,
-    http::{header, request::Parts, Method},
+    http::{Method, header, request::Parts},
 };
 use base64::Engine;
 use gg_store::User;
@@ -21,11 +21,15 @@ pub const TOKEN_PREFIX: &str = "ggp_";
 
 pub fn hash_password(pw: &str) -> String {
     let salt = SaltString::generate(&mut rand::rngs::OsRng);
-    Argon2::default().hash_password(pw.as_bytes(), &salt).expect("argon2 hashing").to_string()
+    Argon2::default()
+        .hash_password(pw.as_bytes(), &salt)
+        .expect("argon2 hashing")
+        .to_string()
 }
 
 pub fn verify_password(hash: &str, pw: &str) -> bool {
-    PasswordHash::new(hash).is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
+    PasswordHash::new(hash)
+        .is_ok_and(|h| Argon2::default().verify_password(pw.as_bytes(), &h).is_ok())
 }
 
 pub fn sha256(data: &[u8]) -> Vec<u8> {
@@ -53,25 +57,39 @@ pub fn new_session_token() -> (String, Vec<u8>) {
 }
 
 /// Resolve `username:secret` where secret is a personal access token or the account password.
-pub async fn check_basic(state: &AppState, username: &str, secret: &str) -> Result<Option<User>, ApiError> {
+pub async fn check_basic(
+    state: &AppState,
+    username: &str,
+    secret: &str,
+) -> Result<Option<User>, ApiError> {
     if secret.starts_with(TOKEN_PREFIX) {
         let user = state.store.token_user(&sha256(secret.as_bytes())).await?;
         return Ok(user.filter(|u| u.username.eq_ignore_ascii_case(username)));
     }
     let Some(user) = state.store.user_by_username(username).await? else {
         // Spend comparable time to avoid a trivial username oracle.
-        let _ = verify_password("$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWhhc2hmYWtlaGFzaA", secret);
+        let _ = verify_password(
+            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWhhc2hmYWtlaGFzaA",
+            secret,
+        );
         return Ok(None);
     };
-    let ok = user.password_hash.as_deref().is_some_and(|h| verify_password(h, secret));
+    let ok = user
+        .password_hash
+        .as_deref()
+        .is_some_and(|h| verify_password(h, secret));
     Ok(ok.then_some(user))
 }
 
 /// Parse `Authorization: Basic …` into (username, secret).
 pub fn parse_basic(headers: &axum::http::HeaderMap) -> Option<(String, String)> {
     let v = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let b64 = v.strip_prefix("Basic ").or_else(|| v.strip_prefix("basic "))?;
-    let raw = base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?;
+    let b64 = v
+        .strip_prefix("Basic ")
+        .or_else(|| v.strip_prefix("basic "))?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
     let s = String::from_utf8(raw).ok()?;
     let (u, p) = s.split_once(':')?;
     Some((u.to_string(), p.to_string()))
@@ -81,10 +99,10 @@ fn cookie(parts: &Parts, name: &str) -> Option<String> {
     for v in parts.headers.get_all(header::COOKIE) {
         let Ok(s) = v.to_str() else { continue };
         for kv in s.split(';') {
-            if let Some((k, val)) = kv.trim().split_once('=') {
-                if k == name {
-                    return Some(val.to_string());
-                }
+            if let Some((k, val)) = kv.trim().split_once('=')
+                && k == name
+            {
+                return Some(val.to_string());
             }
         }
     }
@@ -100,16 +118,30 @@ pub struct CurrentUser(pub User);
 impl FromRequestParts<AppState> for MaybeUser {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        if let Some(v) = parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-            if let Some(tok) = v.strip_prefix("Bearer ") {
-                let user = state.store.token_user(&sha256(tok.trim().as_bytes())).await?;
-                return user.map(|u| MaybeUser(Some(u))).ok_or(ApiError::unauthorized());
-            }
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if let Some(v) = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            && let Some(tok) = v.strip_prefix("Bearer ")
+        {
+            let user = state
+                .store
+                .token_user(&sha256(tok.trim().as_bytes()))
+                .await?;
+            return user
+                .map(|u| MaybeUser(Some(u)))
+                .ok_or(ApiError::unauthorized());
         }
         if let Some(tok) = cookie(parts, SESSION_COOKIE) {
             let user = state.store.session_user(&sha256(tok.as_bytes())).await?;
-            if user.is_some() && is_mutation(&parts.method) && parts.headers.get(CSRF_HEADER).is_none() {
+            if user.is_some()
+                && is_mutation(&parts.method)
+                && parts.headers.get(CSRF_HEADER).is_none()
+            {
                 return Err(ApiError::forbidden("missing CSRF header"));
             }
             return Ok(MaybeUser(user));
@@ -121,7 +153,10 @@ impl FromRequestParts<AppState> for MaybeUser {
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         match MaybeUser::from_request_parts(parts, state).await? {
             MaybeUser(Some(u)) => Ok(CurrentUser(u)),
             MaybeUser(None) => Err(ApiError::unauthorized()),
@@ -130,7 +165,10 @@ impl FromRequestParts<AppState> for CurrentUser {
 }
 
 fn is_mutation(m: &Method) -> bool {
-    matches!(*m, Method::POST | Method::PUT | Method::PATCH | Method::DELETE)
+    matches!(
+        *m,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
 }
 
 #[cfg(test)]

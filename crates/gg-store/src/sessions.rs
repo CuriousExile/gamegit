@@ -3,7 +3,12 @@ use chrono::{DateTime, Utc};
 use crate::{Result, Store, User};
 
 impl Store {
-    pub async fn create_session(&self, user_id: i64, token_hash: &[u8], expires_at: DateTime<Utc>) -> Result<()> {
+    pub async fn create_session(
+        &self,
+        user_id: i64,
+        token_hash: &[u8],
+        expires_at: DateTime<Utc>,
+    ) -> Result<()> {
         sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)")
             .bind(token_hash)
             .bind(user_id)
@@ -25,7 +30,10 @@ impl Store {
     }
 
     pub async fn delete_session(&self, token_hash: &[u8]) -> Result<()> {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = $1").bind(token_hash).execute(&self.pool).await?;
+        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(token_hash)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 }
@@ -40,8 +48,14 @@ mod tests {
     async fn expired_session_returns_none(pool: PgPool) {
         let store = Store::from_pool(pool);
         let u = testutil::user(&store, "alice").await;
-        store.create_session(u.id, b"live", Utc::now() + Duration::hours(1)).await.unwrap();
-        store.create_session(u.id, b"dead", Utc::now() - Duration::hours(1)).await.unwrap();
+        store
+            .create_session(u.id, b"live", Utc::now() + Duration::hours(1))
+            .await
+            .unwrap();
+        store
+            .create_session(u.id, b"dead", Utc::now() - Duration::hours(1))
+            .await
+            .unwrap();
         assert_eq!(store.session_user(b"live").await.unwrap().unwrap().id, u.id);
         assert!(store.session_user(b"dead").await.unwrap().is_none());
         store.delete_session(b"live").await.unwrap();

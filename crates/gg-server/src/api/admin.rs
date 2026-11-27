@@ -1,9 +1,14 @@
-use axum::{extract::State, http::StatusCode, Json};
+use axum::{Json, extract::State, http::StatusCode};
 use gg_store::NewUser;
 use serde::Deserialize;
 
 use super::UserDto;
-use crate::{auth::{self, CurrentUser}, error::ApiError, slug, state::AppState};
+use crate::{
+    auth::{self, CurrentUser},
+    error::ApiError,
+    slug,
+    state::AppState,
+};
 
 #[derive(Deserialize)]
 pub struct CreateUserReq {
@@ -25,7 +30,9 @@ pub async fn create_user(
     }
     slug::validate(&req.username.to_lowercase())?;
     if req.password.chars().count() < 8 {
-        return Err(ApiError::bad_request("password must be at least 8 characters"));
+        return Err(ApiError::bad_request(
+            "password must be at least 8 characters",
+        ));
     }
     if !req.email.contains('@') {
         return Err(ApiError::bad_request("invalid email"));

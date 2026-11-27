@@ -1,7 +1,7 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
-    Json,
 };
 use gg_store::{Repository, Role};
 use serde::{Deserialize, Serialize};
@@ -39,9 +39,20 @@ fn dto(st: &AppState, project: &str, r: Repository) -> RepoDto {
     }
 }
 
-pub async fn list(State(st): State<AppState>, CurrentUser(u): CurrentUser, Path(slug): Path<String>) -> Result<Json<Vec<RepoDto>>, ApiError> {
+pub async fn list(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<RepoDto>>, ApiError> {
     let (p, _) = project_access(&st, &u, &slug).await?;
-    Ok(Json(st.store.repos_for_project(p.id).await?.into_iter().map(|r| dto(&st, &p.slug, r)).collect()))
+    Ok(Json(
+        st.store
+            .repos_for_project(p.id)
+            .await?
+            .into_iter()
+            .map(|r| dto(&st, &p.slug, r))
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -59,7 +70,9 @@ pub async fn create(
     let (p, role) = project_access(&st, &u, &slug).await?;
     require(role, Role::Maintainer)?;
     let r = st.store.create_repo(p.id, &req.name).await?;
-    st.git.init_bare(&st.repo_dir(r.id), &r.default_branch).await?;
+    st.git
+        .init_bare(&st.repo_dir(r.id), &r.default_branch)
+        .await?;
     Ok((StatusCode::CREATED, Json(dto(&st, &p.slug, r))))
 }
 
@@ -69,10 +82,20 @@ pub async fn show(
     Path((slug, name)): Path<(String, String)>,
 ) -> Result<Json<RepoDetail>, ApiError> {
     let (p, _) = project_access(&st, &u, &slug).await?;
-    let r = st.store.repo_by_name(p.id, &name).await?.ok_or_else(ApiError::not_found)?;
+    let r = st
+        .store
+        .repo_by_name(p.id, &name)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let refs = st.git.list_refs(&st.repo_dir(r.id)).await?;
     Ok(Json(RepoDetail {
         repo: dto(&st, &p.slug, r),
-        refs: refs.into_iter().map(|r| RefDto { name: r.name, oid: r.oid.to_string() }).collect(),
+        refs: refs
+            .into_iter()
+            .map(|r| RefDto {
+                name: r.name,
+                oid: r.oid.to_string(),
+            })
+            .collect(),
     }))
 }

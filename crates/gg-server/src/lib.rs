@@ -13,5 +13,9 @@ use axum::Router;
 use state::AppState;
 
 pub fn router(state: AppState) -> Router {
-    Router::new().merge(api::routes()).merge(git_http::routes()).fallback(web::serve).with_state(state)
+    Router::new()
+        .merge(api::routes())
+        .merge(git_http::routes())
+        .fallback(web::serve)
+        .with_state(state)
 }

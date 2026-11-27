@@ -102,9 +102,20 @@ pub trait GitBackend: Send + Sync {
     /// All refs under `refs/`, sorted by name.
     async fn list_refs(&self, repo: &Path) -> Result<Vec<RefEntry>, GitError>;
     /// Raw ref advertisement for smart HTTP, without the `# service=` preamble.
-    async fn advertise(&self, repo: &Path, svc: Service, protocol: Option<&str>) -> Result<Vec<u8>, GitError>;
+    async fn advertise(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+    ) -> Result<Vec<u8>, GitError>;
     /// Stateless-RPC request/response, streamed in both directions.
-    async fn serve(&self, repo: &Path, svc: Service, protocol: Option<&str>, input: BoxRead) -> Result<BoxRead, GitError>;
+    async fn serve(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+        input: BoxRead,
+    ) -> Result<BoxRead, GitError>;
 }
 
 /// Ref changes between two snapshots, sorted by ref name.
@@ -118,7 +129,11 @@ pub fn diff_refs(before: &[RefEntry], after: &[RefEntry]) -> Vec<RefUpdate> {
     }
     map.into_iter()
         .filter(|(_, (o, n))| o != n)
-        .map(|(name, (old, new))| RefUpdate { name: name.to_string(), old, new })
+        .map(|(name, (old, new))| RefUpdate {
+            name: name.to_string(),
+            old,
+            new,
+        })
         .collect()
 }
 
@@ -130,7 +145,10 @@ mod tests {
     const B: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
     fn r(name: &str, hex: &str) -> RefEntry {
-        RefEntry { name: name.into(), oid: hex.parse().unwrap() }
+        RefEntry {
+            name: name.into(),
+            oid: hex.parse().unwrap(),
+        }
     }
 
     #[test]
@@ -144,21 +162,45 @@ mod tests {
     #[test]
     fn object_id_rejects_bad_hex() {
         assert!(A[..39].parse::<ObjectId>().is_err());
-        assert!("zz23456789abcdef0123456789abcdef01234567".parse::<ObjectId>().is_err());
+        assert!(
+            "zz23456789abcdef0123456789abcdef01234567"
+                .parse::<ObjectId>()
+                .is_err()
+        );
         assert!(format!("{A}0").parse::<ObjectId>().is_err());
     }
 
     #[test]
     fn diff_refs_detects_create_update_delete() {
-        let before = vec![r("refs/heads/main", A), r("refs/heads/old", A), r("refs/tags/v1", A)];
-        let after = vec![r("refs/heads/main", B), r("refs/heads/new", B), r("refs/tags/v1", A)];
+        let before = vec![
+            r("refs/heads/main", A),
+            r("refs/heads/old", A),
+            r("refs/tags/v1", A),
+        ];
+        let after = vec![
+            r("refs/heads/main", B),
+            r("refs/heads/new", B),
+            r("refs/tags/v1", A),
+        ];
         let d = diff_refs(&before, &after);
         assert_eq!(
             d,
             vec![
-                RefUpdate { name: "refs/heads/main".into(), old: Some(A.parse().unwrap()), new: Some(B.parse().unwrap()) },
-                RefUpdate { name: "refs/heads/new".into(), old: None, new: Some(B.parse().unwrap()) },
-                RefUpdate { name: "refs/heads/old".into(), old: Some(A.parse().unwrap()), new: None },
+                RefUpdate {
+                    name: "refs/heads/main".into(),
+                    old: Some(A.parse().unwrap()),
+                    new: Some(B.parse().unwrap())
+                },
+                RefUpdate {
+                    name: "refs/heads/new".into(),
+                    old: None,
+                    new: Some(B.parse().unwrap())
+                },
+                RefUpdate {
+                    name: "refs/heads/old".into(),
+                    old: Some(A.parse().unwrap()),
+                    new: None
+                },
             ]
         );
     }

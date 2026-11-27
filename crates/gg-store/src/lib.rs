@@ -3,7 +3,7 @@
 use std::{fmt, str::FromStr};
 
 use chrono::{DateTime, Utc};
-use sqlx::{postgres::PgPoolOptions, PgPool};
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 pub use chrono;
 pub use sqlx::PgPool as Pool;
@@ -20,10 +20,10 @@ pub enum StoreError {
 
 impl From<sqlx::Error> for StoreError {
     fn from(e: sqlx::Error) -> Self {
-        if let sqlx::Error::Database(db) = &e {
-            if db.code().as_deref() == Some("23505") {
-                return StoreError::Conflict(db.constraint().unwrap_or("unique").to_string());
-            }
+        if let sqlx::Error::Database(db) = &e
+            && db.code().as_deref() == Some("23505")
+        {
+            return StoreError::Conflict(db.constraint().unwrap_or("unique").to_string());
         }
         StoreError::Db(e)
     }
@@ -38,7 +38,10 @@ pub struct Store {
 
 impl Store {
     pub async fn connect(url: &str) -> Result<Store> {
-        let pool = PgPoolOptions::new().max_connections(20).connect(url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(20)
+            .connect(url)
+            .await?;
         Ok(Store { pool })
     }
 
@@ -139,7 +142,6 @@ pub struct TokenInfo {
     pub created_at: DateTime<Utc>,
     pub last_used_at: Option<DateTime<Utc>>,
 }
-
 
 mod projects;
 mod ref_log;

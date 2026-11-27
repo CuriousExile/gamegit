@@ -1,7 +1,11 @@
 #![allow(dead_code)]
 use std::{path::Path, sync::Arc};
 
-use gg_server::{auth, config::{Config, GitMode}, state::AppState};
+use gg_server::{
+    auth,
+    config::{Config, GitMode},
+    state::AppState,
+};
 use gg_store::{NewUser, Role, Store, User};
 use sqlx::PgPool;
 use tempfile::TempDir;
@@ -41,16 +45,36 @@ impl TestServer {
         let addr = listener.local_addr().unwrap();
         let mut cfg = cfg;
         cfg.public_url = format!("http://{addr}");
-        let state = AppState::new(store.clone(), Arc::new(gg_gitcli::GitCliBackend::new().unwrap()), cfg).unwrap();
+        let state = AppState::new(
+            store.clone(),
+            Arc::new(gg_gitcli::GitCliBackend::new().unwrap()),
+            cfg,
+        )
+        .unwrap();
         let app = gg_server::router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let alice = mk_user(&store, "alice", ALICE_PW, false).await;
         let bob = mk_user(&store, "bob", BOB_PW, false).await;
-        let p = store.create_project("guild", "Guild", "", alice.id).await.unwrap();
+        let p = store
+            .create_project("guild", "Guild", "", alice.id)
+            .await
+            .unwrap();
         let r = store.create_repo(p.id, "castle").await.unwrap();
-        state.git.init_bare(&state.repo_dir(r.id), "main").await.unwrap();
-        TestServer { base: format!("http://{addr}"), host: addr.to_string(), store, state, data, alice, bob }
+        state
+            .git
+            .init_bare(&state.repo_dir(r.id), "main")
+            .await
+            .unwrap();
+        TestServer {
+            base: format!("http://{addr}"),
+            host: addr.to_string(),
+            store,
+            state,
+            data,
+            alice,
+            bob,
+        }
     }
 
     pub async fn add_member(&self, user: &User, role: Role) {
@@ -88,7 +112,16 @@ pub async fn git(dir: &Path, args: &[&str]) -> GitOut {
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
-        .args(["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "credential.helper="])
+        .args([
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "credential.helper=",
+        ])
         .args(args)
         .output()
         .await

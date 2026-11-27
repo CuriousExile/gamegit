@@ -5,7 +5,10 @@ use gg_store::Role;
 use sqlx::PgPool;
 
 async fn ref_update_count(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM ref_updates").fetch_one(pool).await.unwrap()
+    sqlx::query_scalar("SELECT count(*) FROM ref_updates")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test(migrations = "../gg-store/migrations")]
@@ -14,9 +17,27 @@ async fn push_then_clone_roundtrip(pool: PgPool) {
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("work");
     let head = work_repo(&work).await;
-    git_ok(&work, &["push", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "main"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
 
-    git_ok(tmp.path(), &["clone", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "copy"]).await;
+    git_ok(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "copy",
+        ],
+    )
+    .await;
     let cloned = git_ok(&tmp.path().join("copy"), &["rev-parse", "HEAD"]).await;
     assert_eq!(cloned.trim(), head);
     assert_eq!(ref_update_count(&pool).await, 1);
@@ -28,11 +49,47 @@ async fn clone_protocol_v2(pool: PgPool) {
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("work");
     let head = work_repo(&work).await;
-    git_ok(&work, &["push", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "main"]).await;
-    git_ok(tmp.path(), &["-c", "protocol.version=2", "clone", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "v2"]).await;
-    git_ok(tmp.path(), &["-c", "protocol.version=0", "clone", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "v0"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
+    git_ok(
+        tmp.path(),
+        &[
+            "-c",
+            "protocol.version=2",
+            "clone",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "v2",
+        ],
+    )
+    .await;
+    git_ok(
+        tmp.path(),
+        &[
+            "-c",
+            "protocol.version=0",
+            "clone",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "v0",
+        ],
+    )
+    .await;
     for d in ["v2", "v0"] {
-        assert_eq!(git_ok(&tmp.path().join(d), &["rev-parse", "HEAD"]).await.trim(), head);
+        assert_eq!(
+            git_ok(&tmp.path().join(d), &["rev-parse", "HEAD"])
+                .await
+                .trim(),
+            head
+        );
     }
 }
 
@@ -58,11 +115,40 @@ async fn clone_with_gzip_request_body(pool: PgPool) {
         .spawn()
         .unwrap();
     use tokio::io::AsyncWriteExt;
-    child.stdin.take().unwrap().write_all(script.as_bytes()).await.unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .await
+        .unwrap();
     assert!(child.wait().await.unwrap().success());
-    git_ok(&work, &["push", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "--all"]).await;
-    git_ok(tmp.path(), &["clone", "-q", "--mirror", &s.url("alice", ALICE_PW, "guild/castle.git"), "mirror"]).await;
-    let refs = git_ok(&tmp.path().join("mirror"), &["for-each-ref", "--format=%(refname)"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "--all",
+        ],
+    )
+    .await;
+    git_ok(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--mirror",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "mirror",
+        ],
+    )
+    .await;
+    let refs = git_ok(
+        &tmp.path().join("mirror"),
+        &["for-each-ref", "--format=%(refname)"],
+    )
+    .await;
     assert_eq!(refs.lines().count(), 301);
 }
 
@@ -70,25 +156,55 @@ async fn clone_with_gzip_request_body(pool: PgPool) {
 async fn push_with_token_works(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let (token, hash) = gg_server::auth::new_token();
-    s.store.create_token(s.alice.id, "cli", &hash).await.unwrap();
+    s.store
+        .create_token(s.alice.id, "cli", &hash)
+        .await
+        .unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("work");
     work_repo(&work).await;
-    git_ok(&work, &["push", "-q", &s.url("alice", &token, "guild/castle.git"), "main"]).await;
-    let bad = git(&work, &["push", "-q", &s.url("alice", "ggp_wrongwrongwrong", "guild/castle.git"), "main"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", &token, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
+    let bad = git(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", "ggp_wrongwrongwrong", "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
     assert!(!bad.ok);
 }
 
 #[sqlx::test(migrations = "../gg-store/migrations")]
 async fn missing_credentials_get_401_with_basic_challenge(pool: PgPool) {
     let s = TestServer::start(pool).await;
-    for path in ["guild/castle.git/info/refs?service=git-upload-pack", "nope/nothing.git/info/refs?service=git-upload-pack"] {
+    for path in [
+        "guild/castle.git/info/refs?service=git-upload-pack",
+        "nope/nothing.git/info/refs?service=git-upload-pack",
+    ] {
         let resp = reqwest::get(format!("{}/{path}", s.base)).await.unwrap();
         assert_eq!(resp.status(), 401, "{path}");
-        assert_eq!(resp.headers()["www-authenticate"], "Basic realm=\"gamegit\"");
+        assert_eq!(
+            resp.headers()["www-authenticate"],
+            "Basic realm=\"gamegit\""
+        );
     }
     let resp = reqwest::Client::new()
-        .get(format!("{}/guild/castle.git/info/refs?service=git-upload-pack", s.base))
+        .get(format!(
+            "{}/guild/castle.git/info/refs?service=git-upload-pack",
+            s.base
+        ))
         .basic_auth("alice", Some("wrong-password"))
         .send()
         .await
@@ -100,7 +216,10 @@ async fn missing_credentials_get_401_with_basic_challenge(pool: PgPool) {
 async fn non_member_gets_404(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let resp = reqwest::Client::new()
-        .get(format!("{}/guild/castle.git/info/refs?service=git-upload-pack", s.base))
+        .get(format!(
+            "{}/guild/castle.git/info/refs?service=git-upload-pack",
+            s.base
+        ))
         .basic_auth("bob", Some(BOB_PW))
         .send()
         .await
@@ -114,17 +233,26 @@ async fn reporter_cannot_push_403(pool: PgPool) {
     s.add_member(&s.bob, Role::Reporter).await;
     let client = reqwest::Client::new();
     let read = client
-        .get(format!("{}/guild/castle.git/info/refs?service=git-upload-pack", s.base))
+        .get(format!(
+            "{}/guild/castle.git/info/refs?service=git-upload-pack",
+            s.base
+        ))
         .basic_auth("bob", Some(BOB_PW))
         .send()
         .await
         .unwrap();
     assert_eq!(read.status(), 200);
-    assert_eq!(read.headers()["content-type"], "application/x-git-upload-pack-advertisement");
+    assert_eq!(
+        read.headers()["content-type"],
+        "application/x-git-upload-pack-advertisement"
+    );
     let body = read.bytes().await.unwrap();
     assert!(body.starts_with(b"001e# service=git-upload-pack\n0000"));
     let push = client
-        .get(format!("{}/guild/castle.git/info/refs?service=git-receive-pack", s.base))
+        .get(format!(
+            "{}/guild/castle.git/info/refs?service=git-receive-pack",
+            s.base
+        ))
         .basic_auth("bob", Some(BOB_PW))
         .send()
         .await
@@ -136,7 +264,10 @@ async fn reporter_cannot_push_403(pool: PgPool) {
 async fn v2_advertisement_has_no_service_preamble(pool: PgPool) {
     let s = TestServer::start(pool).await;
     let resp = reqwest::Client::new()
-        .get(format!("{}/guild/castle.git/info/refs?service=git-upload-pack", s.base))
+        .get(format!(
+            "{}/guild/castle.git/info/refs?service=git-upload-pack",
+            s.base
+        ))
         .header("Git-Protocol", "version=2")
         .basic_auth("alice", Some(ALICE_PW))
         .send()
@@ -166,10 +297,29 @@ async fn serve_streams_large_push(pool: PgPool) {
     git_ok(&work, &["add", "big.bin"]).await;
     git_ok(&work, &["commit", "-q", "-m", "big"]).await;
     let head = git_ok(&work, &["rev-parse", "HEAD"]).await;
-    git_ok(&work, &["push", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "main"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
     let repo = s.store.project_by_slug("guild").await.unwrap().unwrap();
-    let r = s.store.repo_by_name(repo.id, "castle").await.unwrap().unwrap();
-    let refs = s.state.git.list_refs(&s.state.repo_dir(r.id)).await.unwrap();
+    let r = s
+        .store
+        .repo_by_name(repo.id, "castle")
+        .await
+        .unwrap()
+        .unwrap();
+    let refs = s
+        .state
+        .git
+        .list_refs(&s.state.repo_dir(r.id))
+        .await
+        .unwrap();
     assert_eq!(refs[0].oid.to_string(), head.trim());
 }
 
@@ -180,9 +330,21 @@ async fn explicit_gzip_upload_pack_request(pool: PgPool) {
     let tmp = tempfile::tempdir().unwrap();
     let work = tmp.path().join("work");
     let head = work_repo(&work).await;
-    git_ok(&work, &["push", "-q", &s.url("alice", ALICE_PW, "guild/castle.git"), "main"]).await;
+    git_ok(
+        &work,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
 
-    let req = format!("{:04x}want {head}\n00000009done\n", "want \n".len() + 40 + 4);
+    let req = format!(
+        "{:04x}want {head}\n00000009done\n",
+        "want \n".len() + 40 + 4
+    );
     let mut enc = async_compression::tokio::write::GzipEncoder::new(Vec::new());
     enc.write_all(req.as_bytes()).await.unwrap();
     enc.shutdown().await.unwrap();
@@ -196,7 +358,14 @@ async fn explicit_gzip_upload_pack_request(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(resp.status(), 200);
-    assert_eq!(resp.headers()["content-type"], "application/x-git-upload-pack-result");
+    assert_eq!(
+        resp.headers()["content-type"],
+        "application/x-git-upload-pack-result"
+    );
     let body = resp.bytes().await.unwrap();
-    assert!(body.windows(4).any(|w| w == b"PACK"), "no pack in response: {:?}", String::from_utf8_lossy(&body[..body.len().min(200)]));
+    assert!(
+        body.windows(4).any(|w| w == b"PACK"),
+        "no pack in response: {:?}",
+        String::from_utf8_lossy(&body[..body.len().min(200)])
+    );
 }
