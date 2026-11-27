@@ -1,0 +1,12 @@
+rust/clean 20600
+rust/comments 0
+rust/convoluted 24650
+rust/copy_paste 1475
+rust/docs_only 0
+rust/formatting 0
+rust/large_feature 62200
+rust/move_only 0
+rust/refactor 300
+rust/rename_only 0
+rust/small_feature 20600
+rust/test_only 4200

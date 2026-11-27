@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::Language;
 use crate::lang::{LangSpec, UnitShape};
 use crate::tree::NNode;
 
@@ -24,6 +25,7 @@ pub struct Unit {
     /// Final name segment, when the unit has one.
     pub name: Option<String>,
     pub kind: UnitKind,
+    pub language: Language,
     pub path: String,
     pub node: NNode,
     pub is_test: bool,
@@ -55,6 +57,7 @@ impl Walk<'_> {
             key,
             name,
             kind,
+            language: self.spec.language,
             path: self.path.to_string(),
             line: node.line,
             end_line: node.end_line,
@@ -155,6 +158,7 @@ pub fn extract_units(spec: &LangSpec, path: &str, root: &NNode, file_is_test: bo
             key: "<imports>".into(),
             name: None,
             kind: UnitKind::Imports,
+            language: spec.language,
             path: path.into(),
             line: node.line,
             end_line: node.end_line,
@@ -169,6 +173,7 @@ pub fn extract_units(spec: &LangSpec, path: &str, root: &NNode, file_is_test: bo
             key: "<toplevel>".into(),
             name: None,
             kind: UnitKind::TopLevel,
+            language: spec.language,
             path: path.into(),
             line: node.line,
             end_line: node.end_line,
