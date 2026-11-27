@@ -74,6 +74,18 @@ pub struct ChangedFile {
     pub new: Option<Vec<u8>>,
 }
 
+/// One file changed between two trees. Renames carry `old_path` and a similarity in percent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeChange {
+    pub path: String,
+    pub old_path: Option<String>,
+    /// `(mode, blob id)` before; `None` when added.
+    pub old: Option<(u32, ObjectId)>,
+    /// `(mode, blob id)` after; `None` when deleted.
+    pub new: Option<(u32, ObjectId)>,
+    pub similarity: Option<u8>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     UploadPack,
@@ -119,6 +131,23 @@ pub trait GitBackend: Send + Sync {
     /// Repacks the repository into one pack. Unreachable objects are kept.
     /// The caller must hold the repository's push lock.
     async fn maintain(&self, repo: &Path) -> Result<(), GitError>;
+    /// Best common ancestor of two commits (`None` for unrelated histories).
+    async fn merge_base(
+        &self,
+        repo: &Path,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<Option<ObjectId>, GitError>;
+    /// File changes from `old` to `new` (commits or trees; `None` = empty tree), sorted by path.
+    async fn diff_trees(
+        &self,
+        repo: &Path,
+        old: Option<ObjectId>,
+        new: ObjectId,
+        renames: bool,
+    ) -> Result<Vec<TreeChange>, GitError>;
+    /// Contents of a blob.
+    async fn read_blob(&self, repo: &Path, oid: ObjectId) -> Result<Vec<u8>, GitError>;
     /// Stateless-RPC request/response, streamed in both directions.
     async fn serve(
         &self,

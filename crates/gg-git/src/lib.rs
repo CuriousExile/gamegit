@@ -1,5 +1,6 @@
 //! Native git implementation in git's own on-disk layout.
 
+pub mod diff;
 pub mod index_pack;
 pub mod loose;
 pub mod maintain;
@@ -47,6 +48,37 @@ impl GitBackend for NativeBackend {
     async fn list_refs(&self, repo: &Path) -> Result<Vec<RefEntry>, GitError> {
         let repo = repo.to_path_buf();
         blocking(move || Repository::open(&repo)?.refs.list()).await
+    }
+
+    async fn merge_base(
+        &self,
+        repo: &Path,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<Option<ObjectId>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || diff::merge_base(&Repository::open(&repo)?, a, b)).await
+    }
+
+    async fn diff_trees(
+        &self,
+        repo: &Path,
+        old: Option<ObjectId>,
+        new: ObjectId,
+        renames: bool,
+    ) -> Result<Vec<gg_backend::TreeChange>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || diff::diff_trees(&Repository::open(&repo)?, old, new, renames)).await
+    }
+
+    async fn read_blob(&self, repo: &Path, oid: ObjectId) -> Result<Vec<u8>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || match Repository::open(&repo)?.odb.read(&oid)? {
+            Some((object::ObjectKind::Blob, data)) => Ok(data),
+            Some(_) => Err(GitError::Protocol(format!("{oid} is not a blob"))),
+            None => Err(GitError::NotFound),
+        })
+        .await
     }
 
     async fn maintain(&self, repo: &Path) -> Result<(), GitError> {

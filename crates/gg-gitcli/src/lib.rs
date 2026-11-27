@@ -5,7 +5,9 @@ use std::{
     process::Stdio,
 };
 
-use gg_backend::{BoxRead, ChangedFile, GitBackend, GitError, ObjectId, RefEntry, Service};
+use gg_backend::{
+    BoxRead, ChangedFile, GitBackend, GitError, ObjectId, RefEntry, Service, TreeChange,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -66,6 +68,7 @@ impl GitCliBackend {
     }
 }
 
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 const GITLINK_MODE: &str = "160000";
 
@@ -298,6 +301,111 @@ impl GitBackend for GitCliBackend {
         }
         refs.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(refs)
+    }
+
+    async fn merge_base(
+        &self,
+        repo: &Path,
+        a: ObjectId,
+        b: ObjectId,
+    ) -> Result<Option<ObjectId>, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args([
+            "merge-base",
+            "--end-of-options",
+            &a.to_string(),
+            &b.to_string(),
+        ]);
+        let out = c.output().await?;
+        match out.status.code() {
+            Some(0) => String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse()
+                .map(Some)
+                .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string())),
+            Some(1) if out.stdout.is_empty() => Ok(None),
+            _ => Err(GitError::Process(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            )),
+        }
+    }
+
+    async fn diff_trees(
+        &self,
+        repo: &Path,
+        old: Option<ObjectId>,
+        new: ObjectId,
+        renames: bool,
+    ) -> Result<Vec<TreeChange>, GitError> {
+        ensure_repo(repo)?;
+        let old = old.map_or_else(|| EMPTY_TREE.to_string(), |o| o.to_string());
+        let mut c = self.at(repo);
+        c.args([
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-commit-id",
+            if renames { "-M" } else { "--no-renames" },
+            "--end-of-options",
+            &old,
+            &new.to_string(),
+        ]);
+        let out = self.run(c).await?;
+        let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
+        let mut changes = Vec::new();
+        let side = |mode: &str, oid: &str| -> Result<Option<(u32, ObjectId)>, GitError> {
+            let m = u32::from_str_radix(mode, 8)
+                .map_err(|_| GitError::Protocol(format!("bad mode {mode}")))?;
+            if m == 0 {
+                return Ok(None);
+            }
+            let id = oid
+                .parse()
+                .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))?;
+            Ok(Some((m, id)))
+        };
+        while let Some(meta) = fields.next() {
+            let meta = String::from_utf8_lossy(meta).to_string();
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let [om, nm, oo, no, status] = parts[..] else {
+                return Err(GitError::Protocol(format!("bad diff-tree line {meta:?}")));
+            };
+            let path = fields
+                .next()
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .ok_or_else(|| GitError::Protocol("missing path".into()))?;
+            if status.starts_with('R') || status.starts_with('C') {
+                let dst = fields
+                    .next()
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .ok_or_else(|| GitError::Protocol("missing rename target".into()))?;
+                changes.push(TreeChange {
+                    path: dst,
+                    old_path: Some(path),
+                    old: side(om, oo)?,
+                    new: side(nm, no)?,
+                    similarity: status[1..].parse().ok(),
+                });
+            } else {
+                changes.push(TreeChange {
+                    path,
+                    old_path: None,
+                    old: side(om, oo)?,
+                    new: side(nm, no)?,
+                    similarity: None,
+                });
+            }
+        }
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(changes)
+    }
+
+    async fn read_blob(&self, repo: &Path, oid: ObjectId) -> Result<Vec<u8>, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args(["cat-file", "blob", &oid.to_string()]);
+        self.run(c).await
     }
 
     async fn maintain(&self, repo: &Path) -> Result<(), GitError> {
