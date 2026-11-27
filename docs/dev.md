@@ -43,6 +43,31 @@ Alternatively set `web_dir = "./web/dist"` in the config to serve the built UI f
 Git over HTTP: `git clone http://<user>@host:port/<project>/<repo>.git`; use your password or a
 personal access token (Tokens page) when git asks.
 
+## Git modes
+
+`git_mode` in `gamegit.toml` selects how repositories are served:
+
+- `native` (default): the built-in implementation (`crates/gg-git`). No `git` binary is needed on the
+  server. It supports smart HTTP protocol v2 and v0: clone, fetch, shallow clone and `--depth`
+  refetches, push, force-push, deletes, tags and atomic pushes. `git fetch --deepen` and
+  `--shallow-since` are not supported yet; use `--depth N` or `--unshallow`.
+- `git-binary`: delegates to the installed `git` (2.38 or newer, needed for server-side merges).
+
+Both modes use git's own on-disk layout under `<data_dir>/repos/<id>.git`, so you can switch at any
+time with a server restart. Every git-over-HTTP test runs against both modes
+(`crates/gg-server/tests/git_http.rs`), and `tests/backend_conformance.rs` checks that both give
+identical diffs, merge bases and merges.
+
+Repack repositories (one deltified pack each; unreachable objects are kept):
+
+```sh
+cargo run -p gg-server -- admin repack --config gamegit.toml                      # all repositories
+cargo run -p gg-server -- admin repack --config gamegit.toml --repo guild/castle  # one
+```
+
+Repacking is safe while the server runs: it only removes packs and loose objects it has already
+copied into the new pack, and readers re-scan the pack directory on a miss.
+
 ## Scoring engine (`gg-score`)
 
 Try the scorer on any local repository; no server or database needed:

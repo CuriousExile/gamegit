@@ -18,11 +18,17 @@ pub struct Config {
     pub public_url: String,
     pub data_dir: PathBuf,
     pub database_url: String,
+    /// Native unless configured otherwise.
+    #[serde(default = "default_git_mode")]
     pub git_mode: GitMode,
     #[serde(default = "default_session_ttl")]
     pub session_ttl_hours: u32,
     #[serde(default)]
     pub web_dir: Option<PathBuf>,
+}
+
+fn default_git_mode() -> GitMode {
+    GitMode::Native
 }
 
 fn default_session_ttl() -> u32 {
@@ -58,7 +64,7 @@ mod tests {
     #[test]
     fn parses_example_config() {
         let cfg = Config::from_toml(&std::fs::read_to_string(example()).unwrap(), None).unwrap();
-        assert_eq!(cfg.git_mode, GitMode::GitBinary);
+        assert_eq!(cfg.git_mode, GitMode::Native);
         assert_eq!(cfg.session_ttl_hours, 168);
         assert_eq!(cfg.listen.port(), 3000);
     }
@@ -68,6 +74,20 @@ mod tests {
         let src = std::fs::read_to_string(example()).unwrap();
         let cfg = Config::from_toml(&src, Some("postgres://other/db".into())).unwrap();
         assert_eq!(cfg.database_url, "postgres://other/db");
+    }
+
+    #[test]
+    fn git_mode_defaults_to_native() {
+        let src = r#"
+            listen = "127.0.0.1:3000"
+            public_url = "http://127.0.0.1:3000"
+            data_dir = "./data"
+            database_url = "postgres://x/y"
+        "#;
+        assert_eq!(
+            Config::from_toml(src, None).unwrap().git_mode,
+            GitMode::Native
+        );
     }
 
     #[test]
