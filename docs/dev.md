@@ -43,6 +43,33 @@ Alternatively set `web_dir = "./web/dist"` in the config to serve the built UI f
 Git over HTTP: `git clone http://<user>@host:port/<project>/<repo>.git`; use your password or a
 personal access token (Tokens page) when git asks.
 
+## Scoring engine (`gg-score`)
+
+Try the scorer on any local repository; no server or database needed:
+
+```sh
+cargo run -p gg-server -- score --repo path/to/repo main my-branch          # explained breakdown
+cargo run -p gg-server -- score --repo path/to/repo main my-branch --json   # full report
+```
+
+It scores `merge-base(main, my-branch)..my-branch`, which is the range a merge request covers.
+
+The golden corpus lives in `crates/gg-score/tests/corpus/<language>/<case>/{before,after}/`:
+
+- `case.toml` pins `total` (exact) or `min`/`max` (points) for a case.
+- `<language>/relations.toml` pins orderings (`refactor < small_feature`) and near-equality
+  (`clean ~ convoluted`, within 30 %).
+- `snapshots.txt` pins every exact total. When a change alters scores on purpose, bump
+  `SCORER_VERSION` in `crates/gg-score/src/profile.rs`, then refresh:
+
+```sh
+UPDATE_SNAPSHOTS=1 cargo test -p gg-score --test corpus
+```
+
+A failing corpus run prints every case's itemized breakdown, which is the fastest way to
+see why a number moved. Language specifics live in tables under `crates/gg-score/src/lang/`.
+Rules for players are in [scoring.md](scoring.md).
+
 ## Checks
 
 ```sh
