@@ -58,11 +58,23 @@ export function generate(kind: TexKind, w: number, h: number, seed: number, o: T
 }
 
 /** Render to a PNG data URL (browser only). */
-export function toDataUrl(px: Px): string {
+export function toDataUrl(px: Px): string | null {
   const c = document.createElement('canvas');
   c.width = px.w;
   c.height = px.h;
-  c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.w, px.h), 0, 0);
+  const ctx = c.getContext('2d');
+  if (!ctx || typeof ImageData === 'undefined') return null;
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.w, px.h), 0, 0);
   return c.toDataURL();
+}
+
+/** Draw into an existing canvas element (for sprites). */
+export function drawInto(canvas: HTMLCanvasElement, px: Px): boolean {
+  canvas.width = px.w;
+  canvas.height = px.h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || typeof ImageData === 'undefined') return false;
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.w, px.h), 0, 0);
+  return true;
 }
 

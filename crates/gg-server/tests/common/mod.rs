@@ -22,6 +22,10 @@ pub struct TestServer {
 impl TestServer {
     /// alice owns project `guild` with repo `castle`; bob exists but is not a member.
     pub async fn start(pool: PgPool) -> TestServer {
+        Self::start_with_web(pool, None).await
+    }
+
+    pub async fn start_with_web(pool: PgPool, web_dir: Option<std::path::PathBuf>) -> TestServer {
         let data = tempfile::tempdir().unwrap();
         let store = Store::from_pool(pool);
         let cfg = Config {
@@ -31,7 +35,7 @@ impl TestServer {
             database_url: String::new(),
             git_mode: GitMode::GitBinary,
             session_ttl_hours: 168,
-            web_dir: None,
+            web_dir,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

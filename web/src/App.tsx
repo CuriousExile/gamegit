@@ -1,0 +1,97 @@
+import { useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Navigate, Route, Routes, useNavigate } from 'react-router';
+import { api, ApiError } from './api';
+import { ART_PX, generate, sprite, toDataUrl } from './forge';
+import { LoginPage } from './pages/Login';
+import { ProjectPage } from './pages/Project';
+import { ProjectsPage } from './pages/Projects';
+import { RepoPage } from './pages/Repo';
+import { TokensPage } from './pages/Tokens';
+import { Button } from './ui/Button';
+import { Plaque } from './ui/Plaque';
+import { Sprite } from './ui/Sprite';
+import { Textured } from './ui/Textured';
+
+/** Global chrome: pixel sword cursor and brass/rope scrollbars. */
+function useGlobalChrome() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const cur = sprite('sword', true);
+    const big = document.createElement('canvas');
+    big.width = cur.w * 2;
+    big.height = cur.h * 2;
+    const small = toDataUrl(cur);
+    const ctx = big.getContext('2d');
+    if (ctx && small) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, 0, 0, big.width, big.height);
+        root.style.setProperty('--cursor', `url(${big.toDataURL()}) 2 2`);
+      };
+      img.src = small;
+    }
+    const thumb = toDataUrl(generate('brass', 5, 40, 9));
+    const track = toDataUrl(generate('wood', 5, 40, 10, { dir: 'v', plank: 5, dark: true }));
+    if (thumb) root.style.setProperty('--scroll-thumb', `url(${thumb})`);
+    if (track) root.style.setProperty('--scroll-track', `url(${track})`);
+    root.style.setProperty('--art-px', `${ART_PX}px`);
+  }, []);
+}
+
+function Shell() {
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const me = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSettled: () => {
+      qc.clear();
+      nav('/login');
+    },
+  });
+  if (me.isLoading) return null;
+  if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />;
+  return (
+    <>
+      <Textured as="header" kind="wood" seedKey="beam" opts={{ plank: 8, nails: true, dark: true, lift: -0.18 }} className="beam">
+        <div className="logo">
+          <Sprite name="sword" scale={3} /> Gamegit
+        </div>
+        <nav className="beam-nav" aria-label="Main">
+          <Plaque to="/" label="Projects" end />
+          <Plaque to="/tokens" label="Tokens" />
+        </nav>
+        <div className="beam-user">
+          <span className="on-wood">{me.data?.display_name}</span>
+          <Button variant="wood" onClick={() => logout.mutate()} seedKey="logout">
+            Leave
+          </Button>
+        </div>
+      </Textured>
+      <main className="main">
+        <Routes>
+          <Route path="/" element={<ProjectsPage />} />
+          <Route path="/p/:slug" element={<ProjectPage />} />
+          <Route path="/p/:slug/r/:name" element={<RepoPage />} />
+          <Route path="/tokens" element={<TokensPage />} />
+          <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
+        </Routes>
+      </main>
+    </>
+  );
+}
+
+export function App() {
+  useGlobalChrome();
+  return (
+    <Textured kind="stone" seedKey="hall" className="hall">
+      <div className="torchlight" aria-hidden />
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/*" element={<Shell />} />
+      </Routes>
+    </Textured>
+  );
+}
