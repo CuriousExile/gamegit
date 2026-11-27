@@ -28,6 +28,8 @@ pub struct Feature {
 type Renames = BTreeMap<Box<str>, Box<str>>;
 
 struct Cx<'a> {
+    /// The unit body's final statement: a `return` there is not early.
+    tail: Option<*const NNode>,
     spec: &'a LangSpec,
     renames: &'a Renames,
     bound: BTreeSet<Box<str>>,
@@ -55,7 +57,12 @@ impl Cx<'_> {
                 .else_if
                 .iter()
                 .any(|(e, i)| *e == n.kind && n.children.iter().any(|c| c.kind == *i));
-            if !chained {
+            let is_tail = *label == "early return"
+                && (self.tail == Some(n as *const NNode)
+                    || parent.is_some_and(|p| {
+                        self.tail == Some(p as *const NNode) && p.children.len() == 1
+                    }));
+            if !chained && !is_tail {
                 let cond_sig = n.child(cond).map(|c| self.sig_of(c)).unwrap_or_default();
                 self.push(
                     FeatureKind::Outcome,
@@ -65,29 +72,29 @@ impl Cx<'_> {
                 );
             }
         }
-        if let Some((_, field)) = fr.call_kinds.iter().find(|(k, _)| *k == n.kind) {
-            if let Some(name) = n.child(field).and_then(|c| callee(c, self.spec)) {
-                let name = self
-                    .renames
-                    .get(name.as_str())
-                    .map(|r| r.to_string())
-                    .unwrap_or(name);
-                if !self.bound.contains(name.as_str()) {
-                    let name = if fr.macro_kinds.contains(&n.kind) {
-                        format!("{name}!")
-                    } else {
-                        name
-                    };
-                    if fr.outcome_calls.contains(&name.as_str()) {
-                        self.push(
-                            FeatureKind::Outcome,
-                            format!("call:{name}:{}", self.sig_of(n)),
-                            n.line,
-                            name.clone(),
-                        );
-                    }
-                    self.push(FeatureKind::Integration, name.clone(), n.line, name);
+        if let Some((_, field)) = fr.call_kinds.iter().find(|(k, _)| *k == n.kind)
+            && let Some(name) = n.child(field).and_then(|c| callee(c, self.spec))
+        {
+            let name = self
+                .renames
+                .get(name.as_str())
+                .map(|r| r.to_string())
+                .unwrap_or(name);
+            if !self.bound.contains(name.as_str()) {
+                let name = if fr.macro_kinds.contains(&n.kind) {
+                    format!("{name}!")
+                } else {
+                    name
+                };
+                if fr.outcome_calls.contains(&name.as_str()) {
+                    self.push(
+                        FeatureKind::Outcome,
+                        format!("call:{name}:{}", self.sig_of(n)),
+                        n.line,
+                        name.clone(),
+                    );
                 }
+                self.push(FeatureKind::Integration, name.clone(), n.line, name);
             }
         }
         if fr.param_kinds.contains(&n.kind) {
@@ -136,15 +143,15 @@ impl Cx<'_> {
                 format!("variant {name}"),
             );
         }
-        if let Some(p) = parent {
-            if fr.block_kinds.contains(&p.kind) {
-                self.push(
-                    FeatureKind::Statement,
-                    self.sig_of(n),
-                    n.line,
-                    "statement".into(),
-                );
-            }
+        if let Some(p) = parent
+            && fr.block_kinds.contains(&p.kind)
+        {
+            self.push(
+                FeatureKind::Statement,
+                self.sig_of(n),
+                n.line,
+                "statement".into(),
+            );
         }
         for c in &n.children {
             self.walk(c, Some(n));
@@ -170,7 +177,13 @@ pub fn callee(n: &NNode, spec: &LangSpec) -> Option<String> {
 
 /// All features of a unit. `renames` maps new names to old ones (see matching).
 pub fn measure(spec: &LangSpec, unit: &Unit, renames: &Renames) -> Vec<Feature> {
+    let tail = unit
+        .node
+        .child("body")
+        .and_then(|b| b.children.last())
+        .map(|t| t as *const NNode);
     let mut cx = Cx {
+        tail,
         spec,
         renames,
         bound: bound_names(&unit.node, spec),
@@ -188,6 +201,9 @@ pub fn measure(spec: &LangSpec, unit: &Unit, renames: &Renames) -> Vec<Feature> 
     }
     cx.walk(&unit.node, None);
     let mut out = cx.out;
+    // Each distinct callee is one integration, however often it is called.
+    let mut seen = BTreeSet::new();
+    out.retain(|f| f.kind != FeatureKind::Integration || seen.insert(f.sig.clone()));
     out.sort_by(|a, b| (a.line, a.kind, &a.sig).cmp(&(b.line, b.kind, &b.sig)));
     out
 }
@@ -291,6 +307,20 @@ mod tests {
         assert_eq!(count(&f, FeatureKind::Surface), 2); // the type + pub field a
         let e = feats("pub enum E { A, B(u8) }");
         assert_eq!(count(&e, FeatureKind::Surface), 3);
+    }
+
+    #[test]
+    fn final_return_is_not_an_early_return() {
+        let f = feats("fn f(x: u8) -> u8 { let y = x + 1; return y; }");
+        assert_eq!(count(&f, FeatureKind::Outcome), 0, "{f:#?}");
+        let g = feats("fn f(x: u8) -> u8 { if x > 1 { return 0; } return x; }");
+        assert_eq!(count(&g, FeatureKind::Outcome), 2, "{g:#?}");
+    }
+
+    #[test]
+    fn each_callee_counts_once_per_unit() {
+        let f = feats("fn f() { log(1); log(2); log(3); }");
+        assert_eq!(count(&f, FeatureKind::Integration), 1);
     }
 
     #[test]

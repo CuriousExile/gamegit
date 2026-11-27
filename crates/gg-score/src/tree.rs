@@ -245,10 +245,10 @@ pub fn bound_names(node: &NNode, spec: &LangSpec) -> BTreeSet<Box<str>> {
         if spec.path_kinds.iter().any(|(k, _)| *k == n.kind) {
             return;
         }
-        if spec.identifier_kinds.contains(&n.kind) {
-            if let Some(t) = &n.text {
-                out.insert(t.clone());
-            }
+        if spec.identifier_kinds.contains(&n.kind)
+            && let Some(t) = &n.text
+        {
+            out.insert(t.clone());
         }
         for c in &n.children {
             collect(c, spec, out);
@@ -292,23 +292,51 @@ pub fn shape_in(
     bound: &BTreeSet<Box<str>>,
     positional: bool,
 ) -> Fingerprint {
+    shape_impl(node, spec, renames, bound, positional, true)
+}
+
+/// Rename-insensitive but literal-sensitive: equal iff the two differ only in
+/// the names of locally bound identifiers (and `renames`).
+pub fn rename_shape(node: &NNode, spec: &LangSpec, renames: &Renames) -> Fingerprint {
+    shape_impl(node, spec, renames, &bound_names(node, spec), true, false)
+}
+
+fn shape_impl(
+    node: &NNode,
+    spec: &LangSpec,
+    renames: &Renames,
+    bound: &BTreeSet<Box<str>>,
+    positional: bool,
+    bucket_literals: bool,
+) -> Fingerprint {
     struct Ctx<'a> {
         spec: &'a LangSpec,
         renames: &'a Renames,
         bound: &'a BTreeSet<Box<str>>,
         positional: bool,
+        bucket_literals: bool,
         slots: BTreeMap<Box<str>, usize>,
     }
     fn walk(h: &mut blake3::Hasher, n: &NNode, cx: &mut Ctx<'_>) {
-        if let Some((_, f)) = cx.spec.path_kinds.iter().find(|(k, _)| *k == n.kind) {
-            if let Some(last) = n.child(f) {
-                return walk(h, last, cx);
-            }
+        if let Some((_, f)) = cx.spec.path_kinds.iter().find(|(k, _)| *k == n.kind)
+            && let Some(last) = n.child(f)
+        {
+            return walk(h, last, cx);
         }
         let text: String = match &n.text {
             None => String::new(),
-            Some(_) if cx.spec.string_kinds.contains(&n.kind) => "S".into(),
-            Some(_) if cx.spec.number_kinds.contains(&n.kind) => "N".into(),
+            Some(t)
+                if cx.spec.string_kinds.contains(&n.kind)
+                    || cx.spec.number_kinds.contains(&n.kind) =>
+            {
+                if !cx.bucket_literals {
+                    t.to_string()
+                } else if cx.spec.string_kinds.contains(&n.kind) {
+                    "S".into()
+                } else {
+                    "N".into()
+                }
+            }
             Some(t) if cx.spec.identifier_kinds.contains(&n.kind) && cx.bound.contains(t) => {
                 if cx.positional {
                     let next = cx.slots.len();
@@ -330,6 +358,7 @@ pub fn shape_in(
         renames,
         bound,
         positional,
+        bucket_literals,
         slots: BTreeMap::new(),
     };
     let mut h = blake3::Hasher::new();
@@ -455,6 +484,17 @@ mod tests {
         assert_ne!(ex(a), ex(b));
         // Literal values are bucketed in the shape.
         assert_eq!(sh("fn f() -> u8 { 1 }"), sh("fn f() -> u8 { 7 }"));
+    }
+
+    #[test]
+    fn rename_shape_keeps_literals() {
+        let spec = spec_for(Language::Rust);
+        let r = |src: &str| rename_shape(&rust(src).children[0], spec, &BTreeMap::new());
+        assert_eq!(
+            r("fn f(x: u8) -> u8 { let y = x; y }"),
+            r("fn f(a: u8) -> u8 { let b = a; b }")
+        );
+        assert_ne!(r("fn f() -> u8 { 1 }"), r("fn f() -> u8 { 7 }"));
     }
 
     #[test]
