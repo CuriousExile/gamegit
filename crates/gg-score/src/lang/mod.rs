@@ -6,12 +6,16 @@
 mod go;
 mod js;
 mod rust;
+mod web;
 
 use std::sync::OnceLock;
 
 use crate::Language;
 use crate::tree::NNode;
 use crate::units::UnitKind;
+
+/// `(kind, signature, label)` features a language derives from one node.
+pub type ExtraFeatures = fn(&NNode) -> Vec<(crate::features::FeatureKind, String, String)>;
 
 /// How the unit extractor treats one item node.
 pub enum UnitShape {
@@ -63,6 +67,8 @@ pub struct FeatureRules {
     pub variant_kinds: &'static [(&'static str, &'static str)],
     /// Nodes that count as a statement wherever they appear (JSX elements).
     pub statement_kinds: &'static [&'static str],
+    /// Language-specific features of a node (HTML interactive tags, link targets).
+    pub extra: Option<ExtraFeatures>,
     /// Nodes whose children are statements.
     pub block_kinds: &'static [&'static str],
 }
@@ -116,12 +122,16 @@ pub struct LangSpec {
     /// String literals: become a leaf whose text is the literal's content.
     pub string_kinds: &'static [&'static str],
     pub number_kinds: &'static [&'static str],
+    /// Further leaves whose values are bucketed in shapes (HTML attribute values and text).
+    pub literal_kinds: &'static [&'static str],
     /// Nodes whose children order is irrelevant (import lists).
     pub unordered_kinds: &'static [&'static str],
     /// Blocks that become their only child when that child is an expression.
     pub single_expr_block_kinds: &'static [&'static str],
     /// Blocks that become their only child whatever it is (`if (a) { b() }` ≡ `if (a) b()`).
     pub single_stmt_block_kinds: &'static [&'static str],
+    /// Text leaves whose whitespace is insignificant (collapsed, trimmed; empty = dropped).
+    pub text_kinds: &'static [&'static str],
     /// Language-specific canonicalisation applied to every built inner node.
     pub post: Option<fn(NNode) -> NNode>,
     /// Leaves naming variables/functions; alpha-renamed in shapes when bound locally.
@@ -149,6 +159,7 @@ pub fn spec_for(lang: Language) -> &'static LangSpec {
         Language::JavaScript => &js::JS,
         Language::TypeScript => &js::TS,
         Language::Tsx => &js::TSX,
-        other => unimplemented!("no frontend for {other:?} yet"),
+        Language::Html => &web::HTML,
+        Language::Css => &web::CSS,
     }
 }

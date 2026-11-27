@@ -168,6 +168,14 @@ fn build(
         let raw = node.utf8_text(src).unwrap_or("");
         return Some(leaf(Some(canonical_number(raw).into())));
     }
+    if spec.text_kinds.contains(&kind) {
+        let raw = node.utf8_text(src).unwrap_or("");
+        let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return None;
+        }
+        return Some(leaf(Some(text.into())));
+    }
     if node.child_count() == 0 {
         let text = node
             .is_named()
@@ -340,7 +348,8 @@ fn shape_impl(
             None => String::new(),
             Some(t)
                 if cx.spec.string_kinds.contains(&n.kind)
-                    || cx.spec.number_kinds.contains(&n.kind) =>
+                    || cx.spec.number_kinds.contains(&n.kind)
+                    || cx.spec.literal_kinds.contains(&n.kind) =>
             {
                 if !cx.bucket_literals {
                     t.to_string()

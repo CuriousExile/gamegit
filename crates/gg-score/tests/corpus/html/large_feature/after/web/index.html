@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Guild Hall</title>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <nav id="main">
+    <a href="/">Projects</a>
+    <a href="/tokens">Tokens</a>
+  </nav>
+  <main id="content">
+    <h1>Welcome, adventurer</h1>
+    <p>Pick a quest from the board.</p>
+    <section id="board">
+      <h2>Quest board</h2>
+      <ul>
+        <li><a href="/quests/1">Fix the login gate</a></li>
+        <li><a href="/quests/2">Slay the flaky test</a></li>
+      </ul>
+      <details>
+        <summary>Filters</summary>
+        <select name="status"><option>open</option><option>done</option></select>
+      </details>
+    </section>
+  </main>
+  <dialog id="claim">
+    <form method="dialog" action="/claim">
+      <textarea name="note"></textarea>
+      <button value="ok">Claim</button>
+    </form>
+  </dialog>
+  <script src="/app.js"></script>
+  <form id="search" action="/search">
+    <input name="q" placeholder="Search quests">
+    <button type="submit">Search</button>
+  </form>
+</body>
+</html>

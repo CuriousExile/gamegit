@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::classify::{FileClass, classify};
+use crate::fallback::fallback_score;
 use crate::features::{Feature, FeatureKind, added, measure};
 use crate::lang::{LangSpec, spec_for};
 use crate::matching::{Pairing, Renames, match_units};
@@ -208,11 +209,23 @@ pub fn known_shapes(
     for (path, content) in files {
         if let Some((units, _)) = parse_units(path, content, rules, profile).ok().flatten() {
             for u in units.iter().filter(|u| u.kind != UnitKind::Imports) {
-                out.insert(shape(&u.node, spec_for(u.language), &Renames::new()));
+                out.insert(copy_shape(u, &Renames::new()));
             }
         }
     }
     out
+}
+
+/// Shape used for copy detection. A style rule is compared without its
+/// selector: the same declarations under a new class are a copy.
+fn copy_shape(u: &Unit, renames: &Renames) -> Fingerprint {
+    let spec = spec_for(u.language);
+    if u.kind == UnitKind::StyleRule && u.node.children.len() > 1 {
+        let mut body = u.node.clone();
+        body.children.remove(0);
+        return shape(&body, spec, renames);
+    }
+    shape(&u.node, spec, renames)
 }
 
 /// `Ok(None)` = not analysable code (Zero/Fallback); `Err(reason)` = analysis refused.
@@ -315,6 +328,59 @@ fn substitute(added_f: &mut Vec<Feature>, removed_f: &mut Vec<Feature>) {
     );
 }
 
+/// Line-heuristic item for a file without structural analysis.
+fn fallback_item(
+    c: &crate::FileChange,
+    rules: &RepoRules,
+    p: &ScoringProfile,
+    syntax_errors: bool,
+) -> LineItem {
+    fn text(b: &Option<Vec<u8>>) -> Option<&str> {
+        b.as_deref().and_then(|b| std::str::from_utf8(b).ok())
+    }
+    let (raw, mut reasons) = fallback_score(text(&c.old), text(&c.new), p);
+    let content = c.new.as_deref().or(c.old.as_deref()).unwrap_or_default();
+    let (test, markup) = match classify(&c.path, content, rules) {
+        FileClass::Test(l) => (true, l.is_markup()),
+        FileClass::Code(l) => (false, l.is_markup()),
+        _ => (false, false),
+    };
+    let scale = |x: u64| {
+        let x = if test { x * p.test_permille / 1000 } else { x };
+        if markup {
+            x * p.markup_permille / 1000
+        } else {
+            x
+        }
+    };
+    let raw = scale(raw);
+    for r in &mut reasons {
+        r.points_milli = raw as i64;
+        if syntax_errors {
+            r.text = format!("syntax errors, line heuristic: {}", r.text);
+        }
+    }
+    if reasons.is_empty() {
+        let why = if syntax_errors {
+            "syntax errors, line heuristic: no new code lines"
+        } else {
+            "no new code lines"
+        };
+        reasons.push(Reason {
+            line: None,
+            text: why.into(),
+            points_milli: 0,
+        });
+    }
+    LineItem {
+        path: c.path.clone(),
+        unit: None,
+        kind: ItemKind::Fallback,
+        points_milli: raw as i64,
+        reasons,
+    }
+}
+
 fn parent_dir(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(d, _)| d)
 }
@@ -341,6 +407,7 @@ impl Scorer {
         changes.sort_by(|a, b| (&a.path, &a.old_path).cmp(&(&b.path, &b.old_path)));
 
         let mut file_items: Vec<LineItem> = Vec::new();
+        let mut fallback_items: Vec<LineItem> = Vec::new();
         let mut old_units: Vec<Unit> = Vec::new();
         let mut new_units: Vec<Unit> = Vec::new();
         let mut path_map: BTreeMap<String, String> = BTreeMap::new();
@@ -366,7 +433,11 @@ impl Scorer {
                 .flatten()
                 .find_map(|r| r.as_ref().err().copied());
             if let Some(reason) = refused {
-                file_items.push(ignored(&c.path, reason));
+                if reason == "syntax errors" {
+                    fallback_items.push(fallback_item(c, &input.rules, p, true));
+                } else {
+                    file_items.push(ignored(&c.path, reason));
+                }
                 continue;
             }
             let old = old.map(|r| r.expect("checked"));
@@ -375,11 +446,10 @@ impl Scorer {
             if !any_code {
                 let content = c.new.as_deref().or(c.old.as_deref()).unwrap_or_default();
                 let path = if c.new.is_some() { &c.path } else { &old_path };
-                let reason = match classify(path, content, &input.rules) {
-                    FileClass::Zero(r) => r,
-                    _ => "no analyser for this file type",
-                };
-                file_items.push(ignored(&c.path, reason));
+                match classify(path, content, &input.rules) {
+                    FileClass::Zero(r) => file_items.push(ignored(&c.path, r)),
+                    _ => fallback_items.push(fallback_item(c, &input.rules, p, false)),
+                }
                 continue;
             }
             if let Some(Some((units, _))) = old {
@@ -459,6 +529,17 @@ impl Scorer {
             if unit.kind == UnitKind::Imports {
                 continue;
             }
+            // Equal shape but different literal values: moved *and* changed.
+            let kind = match (o, n) {
+                (Some(o), Some(n))
+                    if kind == PairingKind::Moved
+                        && rename_shape(&n.node, spec_of(n), &renames)
+                            != rename_shape(&o.node, spec_of(o), &no_renames) =>
+                {
+                    PairingKind::Similar
+                }
+                _ => kind,
+            };
             if let (Some(o), Some(n)) = (o, n) {
                 let spec = spec_of(n);
                 if kind != PairingKind::Moved
@@ -502,11 +583,11 @@ impl Scorer {
         let base_shapes: BTreeSet<Fingerprint> = old_units
             .iter()
             .filter(|u| u.kind != UnitKind::Imports)
-            .map(|u| shape(&u.node, spec_of(u), &no_renames))
+            .map(|u| copy_shape(u, &no_renames))
             .collect();
         let mut added_shapes: BTreeSet<Fingerprint> = BTreeSet::new();
 
-        let mut unit_items: Vec<LineItem> = Vec::new();
+        let mut unit_items: Vec<LineItem> = std::mem::take(&mut fallback_items);
         let mut transitions = Vec::new();
         let mut removal_left = p.removal_cap;
         let mut new_edges: BTreeSet<(String, String)> = BTreeSet::new();
@@ -514,7 +595,7 @@ impl Scorer {
             let mut duplicate = false;
             if pd.pairing == PairingKind::Added {
                 let n = pd.new.expect("new");
-                let s = shape(&n.node, spec_of(n), &renames);
+                let s = copy_shape(n, &renames);
                 duplicate = node_count(&n.node) >= p.duplicate_min_nodes
                     && (input.known.contains(&s)
                         || base_shapes.contains(&s)
@@ -923,6 +1004,17 @@ impl Store {
     }
 
     #[test]
+    fn moved_with_changed_literal_is_not_free() {
+        let old = "pub fn timeout() -> u64 { 30 }";
+        let new = "pub fn timeout() -> u64 { 60 }";
+        let r = run(vec![
+            change("src/a/x.rs", Some(old), None),
+            change("src/b/x.rs", None, Some(new)),
+        ]);
+        assert!(r.total_milli > 0, "{:#?}", r.items);
+    }
+
+    #[test]
     fn literal_tweak_is_a_small_refactor() {
         let r = run(vec![change(
             "src/a.rs",
@@ -1038,6 +1130,41 @@ impl Store {
             code_raw
         );
         assert!(test.total_milli > 0);
+    }
+
+    #[test]
+    fn syntax_error_file_uses_fallback() {
+        let r = run(vec![change(
+            "src/a.rs",
+            Some("fn a() {}\n"),
+            Some("fn a() {}\nfn b( {\n    let x = 1;\n"),
+        )]);
+        assert_eq!(r.items.len(), 1, "{:#?}", r.items);
+        assert_eq!(r.items[0].kind, ItemKind::Fallback);
+        assert!(r.items[0].reasons[0].text.contains("syntax errors"));
+        assert!(
+            r.total_milli > 0 && r.total_milli <= ScoringProfile::default().fallback_cap_per_file
+        );
+    }
+
+    #[test]
+    fn other_files_use_fallback() {
+        let r = run(vec![change(
+            "deploy.sh",
+            Some("set -e\n"),
+            Some("set -e\nmake all\n"),
+        )]);
+        assert_eq!(r.items[0].kind, ItemKind::Fallback);
+        assert!(r.total_milli > 0);
+    }
+
+    #[test]
+    fn oversized_file_scores_zero() {
+        let big = format!("export const data = [{}];", "1,".repeat(600_000));
+        let r = run(vec![change("src/data.js", None, Some(&big))]);
+        assert_eq!(r.total_milli, 0);
+        assert_eq!(r.items[0].kind, ItemKind::Ignored);
+        assert_eq!(r.items[0].reasons[0].text, "too large/deep to analyse");
     }
 
     #[test]
