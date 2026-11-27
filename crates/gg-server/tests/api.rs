@@ -376,3 +376,44 @@ async fn unknown_api_route_is_json_404(pool: PgPool) {
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"]["code"], "not_found");
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn repo_create_refuses_existing_directory_and_leaves_no_row(pool: PgPool) {
+    let s = TestServer::start(pool.clone()).await;
+    let c = login(&s, "alice", ALICE_PW).await;
+    let next: i64 = sqlx::query_scalar("SELECT last_value + 1 FROM repositories_id_seq")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let stale = s.data.path().join("repos").join(format!("{next}.git"));
+    std::fs::create_dir_all(stale.join("objects")).unwrap();
+    std::fs::write(stale.join("HEAD"), "ref: refs/heads/old-history\n").unwrap();
+    let r = c
+        .post(format!("{}/api/v1/projects/guild/repos", s.base))
+        .header(CSRF.0, CSRF.1)
+        .json(&json!({"name": "tower"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 500);
+    let list: Value = c
+        .get(format!("{}/api/v1/projects/guild/repos", s.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["name"] != "tower"),
+        "row must be rolled back: {list}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(stale.join("HEAD")).unwrap(),
+        "ref: refs/heads/old-history\n",
+        "stale dir untouched"
+    );
+}

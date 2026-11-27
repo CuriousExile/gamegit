@@ -13,6 +13,14 @@ impl Store {
         .await?)
     }
 
+    pub async fn delete_repo(&self, id: i64) -> Result<()> {
+        sqlx::query("DELETE FROM repositories WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn repo_by_name(&self, project_id: i64, name: &str) -> Result<Option<Repository>> {
         Ok(sqlx::query_as::<_, Repository>(&format!(
             "SELECT {COLS} FROM repositories WHERE project_id = $1 AND name = $2"

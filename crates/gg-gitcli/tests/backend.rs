@@ -123,3 +123,17 @@ async fn missing_repo_is_not_found() {
         .unwrap_err();
     assert!(matches!(err, gg_backend::GitError::NotFound), "{err:?}");
 }
+
+#[tokio::test]
+async fn init_refuses_existing_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("x.git");
+    std::fs::create_dir(&p).unwrap();
+    assert!(
+        GitCliBackend::new()
+            .unwrap()
+            .init_bare(&p, "main")
+            .await
+            .is_err()
+    );
+}

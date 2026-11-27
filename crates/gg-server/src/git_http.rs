@@ -197,6 +197,11 @@ async fn rpc(
         Err(r) => return r,
     };
     let dir = st.repo_dir(repo.id);
+    let push_guard = if svc == Service::ReceivePack {
+        Some(st.push_lock(repo.id).lock_owned().await)
+    } else {
+        None
+    };
     let before = if svc == Service::ReceivePack {
         match st.git.list_refs(&dir).await {
             Ok(r) => Some(r),
@@ -229,16 +234,19 @@ async fn rpc(
     let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(8);
     tokio::spawn(async move {
         let mut buf = vec![0u8; 64 * 1024];
+        let mut client_gone = false;
         loop {
             match out.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
-                    if tx
-                        .send(Ok(Bytes::copy_from_slice(&buf[..n])))
-                        .await
-                        .is_err()
+                    if !client_gone
+                        && tx
+                            .send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                            .await
+                            .is_err()
                     {
-                        break;
+                        // Client went away: keep draining so git finishes before refs are compared.
+                        client_gone = true;
                     }
                 }
                 Err(e) => {
@@ -262,6 +270,7 @@ async fn rpc(
             }
         }
         drop(tx);
+        drop(push_guard);
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|item| (item, rx))

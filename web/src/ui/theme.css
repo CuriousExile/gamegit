@@ -161,7 +161,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .ctx-menu .rod { height: 21px; margin: 0 -6px; position: relative; z-index: 1; }
 .ctx-sheet { margin: -6px 0; padding: 12px 0; }
 .ctx-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: none; border: none; font: 14px var(--serif); color: var(--ink); text-align: left; }
-.ctx-item:hover, .ctx-item:focus-visible { color: #6a1010; background: rgba(90, 40, 10, 0.14); outline: none; }
+.ctx-item:hover, .ctx-item:focus-visible { color: var(--ink); background: rgba(90, 40, 10, 0.18); text-decoration: underline; text-decoration-thickness: 2px; outline: none; box-shadow: inset 4px 0 0 #b0801c; }
 .ctx-item kbd { margin-left: auto; font: 11px var(--mono); color: var(--ink-muted); }
 
 /* ---------- tooltip: hanging sign ---------- */
