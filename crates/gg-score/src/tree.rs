@@ -279,10 +279,24 @@ pub fn bound_names(node: &NNode, spec: &LangSpec) -> BTreeSet<Box<str>> {
 /// their last segment, and `renames` (new name → old name) is applied to
 /// free identifiers.
 pub fn shape(node: &NNode, spec: &LangSpec, renames: &Renames) -> Fingerprint {
+    shape_in(node, spec, renames, &bound_names(node, spec), true)
+}
+
+/// [`shape`] of a sub-node using the enclosing unit's `bound` names. With
+/// `positional = false` every bound name becomes the same placeholder, so a
+/// feature's identity survives renames and inserted parameters.
+pub fn shape_in(
+    node: &NNode,
+    spec: &LangSpec,
+    renames: &Renames,
+    bound: &BTreeSet<Box<str>>,
+    positional: bool,
+) -> Fingerprint {
     struct Ctx<'a> {
         spec: &'a LangSpec,
         renames: &'a Renames,
-        bound: BTreeSet<Box<str>>,
+        bound: &'a BTreeSet<Box<str>>,
+        positional: bool,
         slots: BTreeMap<Box<str>, usize>,
     }
     fn walk(h: &mut blake3::Hasher, n: &NNode, cx: &mut Ctx<'_>) {
@@ -296,9 +310,13 @@ pub fn shape(node: &NNode, spec: &LangSpec, renames: &Renames) -> Fingerprint {
             Some(_) if cx.spec.string_kinds.contains(&n.kind) => "S".into(),
             Some(_) if cx.spec.number_kinds.contains(&n.kind) => "N".into(),
             Some(t) if cx.spec.identifier_kinds.contains(&n.kind) && cx.bound.contains(t) => {
-                let next = cx.slots.len();
-                let slot = *cx.slots.entry(t.clone()).or_insert(next);
-                format!("${slot}")
+                if cx.positional {
+                    let next = cx.slots.len();
+                    let slot = *cx.slots.entry(t.clone()).or_insert(next);
+                    format!("${slot}")
+                } else {
+                    "$".into()
+                }
             }
             Some(t) => cx.renames.get(t).unwrap_or(t).to_string(),
         };
@@ -310,12 +328,33 @@ pub fn shape(node: &NNode, spec: &LangSpec, renames: &Renames) -> Fingerprint {
     let mut cx = Ctx {
         spec,
         renames,
-        bound: bound_names(node, spec),
+        bound,
+        positional,
         slots: BTreeMap::new(),
     };
     let mut h = blake3::Hasher::new();
     walk(&mut h, node, &mut cx);
     finish(h)
+}
+
+/// Compact source-like rendering from leaves (`Vec<T>`), for keys and labels.
+pub fn render(node: &NNode) -> String {
+    fn walk(n: &NNode, out: &mut String) {
+        if n.children.is_empty() {
+            let t = n.text.as_deref().unwrap_or(n.kind);
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            if out.chars().last().is_some_and(word) && t.chars().next().is_some_and(word) {
+                out.push(' ');
+            }
+            out.push_str(t);
+        }
+        for c in &n.children {
+            walk(c, out);
+        }
+    }
+    let mut out = String::new();
+    walk(node, &mut out);
+    out
 }
 
 /// Number of nodes in the subtree.

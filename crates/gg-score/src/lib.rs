@@ -9,5 +9,7 @@ pub mod profile;
 pub use classify::{FileClass, Language, classify};
 pub use model::*;
 pub use profile::{SCORER_VERSION, ScoringProfile, curve};
+pub mod features;
 pub mod lang;
 pub mod tree;
+pub mod units;

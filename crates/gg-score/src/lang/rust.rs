@@ -2,8 +2,10 @@
 
 use std::sync::OnceLock;
 
-use super::LangSpec;
+use super::{FeatureRules, LangSpec, UnitRules, UnitShape};
 use crate::Language;
+use crate::tree::{NNode, render};
+use crate::units::UnitKind;
 
 fn ts() -> tree_sitter::Language {
     tree_sitter_rust::LANGUAGE.into()
@@ -32,5 +34,123 @@ pub static SPEC: LangSpec = LangSpec {
         ("scoped_identifier", "name"),
         ("scoped_type_identifier", "name"),
     ],
+    units: UnitRules {
+        classify,
+        attribute_kinds: &["attribute_item"],
+        is_public,
+        is_test,
+    },
+    features: FeatureRules {
+        outcome_kinds: &[
+            ("if_expression", "condition", "if"),
+            ("else_clause", "", "else"),
+            ("match_arm", "pattern", "match arm"),
+            ("try_expression", "", "?"),
+            ("return_expression", "", "early return"),
+            ("while_expression", "condition", "while loop"),
+            ("loop_expression", "", "loop"),
+            ("for_expression", "value", "for loop"),
+            ("break_expression", "", "break"),
+            ("continue_expression", "", "continue"),
+        ],
+        else_if: &[("else_clause", "if_expression")],
+        outcome_calls: &[
+            "panic!",
+            "bail!",
+            "ensure!",
+            "unreachable!",
+            "todo!",
+            "unimplemented!",
+            "Err",
+        ],
+        call_kinds: &[
+            ("call_expression", "function"),
+            ("macro_invocation", "macro"),
+        ],
+        macro_kinds: &["macro_invocation"],
+        param_kinds: &["parameter", "self_parameter"],
+        field_kinds: &[("field_declaration", "name")],
+        variant_kinds: &[("enum_variant", "name")],
+        block_kinds: &["block"],
+    },
     names: OnceLock::new(),
 };
+
+fn name(n: &NNode) -> String {
+    n.child("name").map(render).unwrap_or_default()
+}
+
+fn classify(n: &NNode) -> Option<UnitShape> {
+    Some(match n.kind {
+        "function_item" | "function_signature_item" | "macro_definition" => {
+            UnitShape::Unit(UnitKind::Function, name(n))
+        }
+        "struct_item" | "enum_item" | "union_item" | "type_item" | "associated_type" => {
+            UnitShape::Unit(UnitKind::Type, name(n))
+        }
+        "const_item" | "static_item" => UnitShape::Unit(UnitKind::Constant, name(n)),
+        "use_declaration" | "extern_crate_declaration" => UnitShape::Imports,
+        "mod_item" if n.child("body").is_none() => UnitShape::Imports,
+        "mod_item" => UnitShape::Container {
+            header: None,
+            prefix: name(n),
+            body: "body",
+        },
+        "trait_item" => UnitShape::Container {
+            header: Some((UnitKind::Type, name(n))),
+            prefix: name(n),
+            body: "body",
+        },
+        "impl_item" => {
+            let ty = n.child("type").map(render).unwrap_or_default();
+            match n.child("trait") {
+                Some(tr) => {
+                    let key = format!("impl {} for {ty}", render(tr));
+                    UnitShape::Container {
+                        header: Some((UnitKind::Impl, key.clone())),
+                        prefix: key,
+                        body: "body",
+                    }
+                }
+                None => UnitShape::Container {
+                    header: Some((UnitKind::Impl, format!("impl {ty}"))),
+                    prefix: ty,
+                    body: "body",
+                },
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// Exactly `pub` (not `pub(crate)`), or a trait implementation.
+fn is_public(n: &NNode) -> bool {
+    if n.kind == "impl_item" {
+        return n.child("trait").is_some();
+    }
+    n.children.iter().any(|c| {
+        c.kind == "visibility_modifier" && c.children.len() == 1 && c.children[0].kind == "pub"
+    })
+}
+
+/// `#[test]`, `#[tokio::test]`, `#[sqlx::test(..)]` or `#[cfg(test)]`.
+fn is_test(_n: &NNode, attrs: &[&NNode]) -> bool {
+    attrs.iter().any(|a| {
+        let Some(attr) = a.children.iter().find(|c| c.kind == "attribute") else {
+            return false;
+        };
+        let Some(path) = attr.children.first() else {
+            return false;
+        };
+        let path = render(path);
+        if path == "test" || path.ends_with("::test") {
+            return true;
+        }
+        path == "cfg"
+            && attr.child("arguments").is_some_and(|args| {
+                args.children
+                    .iter()
+                    .any(|t| t.text.as_deref() == Some("test"))
+            })
+    })
+}

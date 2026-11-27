@@ -8,6 +8,54 @@ mod rust;
 use std::sync::OnceLock;
 
 use crate::Language;
+use crate::tree::NNode;
+use crate::units::UnitKind;
+
+/// How the unit extractor treats one item node.
+pub enum UnitShape {
+    /// A scored unit with its (possibly qualified) name.
+    Unit(UnitKind, String),
+    /// Has members under `body`; optional header unit; members keyed `prefix::member`.
+    Container {
+        header: Option<(UnitKind, String)>,
+        prefix: String,
+        body: &'static str,
+    },
+    /// Wrapper (e.g. `export`): descend into `field` (or all children).
+    Transparent {
+        field: &'static str,
+        exports: bool,
+    },
+    Imports,
+}
+
+pub struct UnitRules {
+    /// `None` = top-level statement.
+    pub classify: fn(&NNode) -> Option<UnitShape>,
+    /// Sibling nodes that annotate the next item (Rust attributes, decorators).
+    pub attribute_kinds: &'static [&'static str],
+    pub is_public: fn(&NNode) -> bool,
+    /// Item plus its preceding attributes.
+    pub is_test: fn(&NNode, &[&NNode]) -> bool,
+}
+
+pub struct FeatureRules {
+    /// `(kind, condition field or "", label)`.
+    pub outcome_kinds: &'static [(&'static str, &'static str, &'static str)],
+    /// `(else kind, if kind)`: an else wrapping an if is not its own outcome.
+    pub else_if: &'static [(&'static str, &'static str)],
+    /// Callees (after `!` suffix for macros) that are also outcomes.
+    pub outcome_calls: &'static [&'static str],
+    /// `(kind, callee field)`.
+    pub call_kinds: &'static [(&'static str, &'static str)],
+    pub macro_kinds: &'static [&'static str],
+    pub param_kinds: &'static [&'static str],
+    /// `(kind, name field)` for struct/class fields.
+    pub field_kinds: &'static [(&'static str, &'static str)],
+    pub variant_kinds: &'static [(&'static str, &'static str)],
+    /// Nodes whose children are statements.
+    pub block_kinds: &'static [&'static str],
+}
 
 /// Grammar symbol and field names with `'static` lifetime (leaked once per language).
 pub struct Names {
@@ -68,6 +116,8 @@ pub struct LangSpec {
     pub binding_fields: &'static [(&'static str, &'static str)],
     /// `(kind, field)`: qualified paths collapsed to their final segment in shapes.
     pub path_kinds: &'static [(&'static str, &'static str)],
+    pub units: UnitRules,
+    pub features: FeatureRules,
     pub names: OnceLock<Names>,
 }
 
