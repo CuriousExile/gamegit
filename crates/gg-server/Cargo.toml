@@ -22,6 +22,7 @@ tracing-subscriber.workspace = true
 gg-backend = { path = "../gg-backend" }
 gg-gitcli = { path = "../gg-gitcli" }
 gg-store = { path = "../gg-store" }
+gg-score = { path = "../gg-score" }
 axum = "0.8"
 argon2 = "0.5"
 rand = "0.8"

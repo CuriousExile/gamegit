@@ -26,6 +26,19 @@ enum Cmd {
         #[arg(long, default_value = "gamegit.toml")]
         config: PathBuf,
     },
+    /// Score the changes between two revisions of a local repository
+    Score {
+        /// Path to a bare or non-bare repository
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// Base revision (the target branch)
+        base: String,
+        /// Head revision (the merge request's branch)
+        head: String,
+        /// Print the full report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Administrative commands
     Admin {
         #[command(subcommand)]
@@ -66,6 +79,19 @@ async fn main() -> anyhow::Result<()> {
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!("gamegit listening on http://{listen}");
             axum::serve(listener, gg_server::router(st)).await?;
+        }
+        Cmd::Score {
+            repo,
+            base,
+            head,
+            json,
+        } => {
+            let (report, header) = gg_server::score_cli::run(&repo, &base, &head).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("{}", gg_server::score_cli::render(&report, &header));
+            }
         }
         Cmd::Migrate { config } => {
             let cfg = config::Config::load(&config)?;
