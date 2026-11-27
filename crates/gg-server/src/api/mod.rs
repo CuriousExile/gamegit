@@ -1,0 +1,83 @@
+//! JSON REST API under `/api/v1`.
+
+mod admin;
+mod projects;
+mod repos;
+mod session;
+mod tokens;
+
+use axum::{
+    routing::{delete, get, post},
+    Router,
+};
+use chrono::{DateTime, Utc};
+use gg_store::{Project, Role, User};
+use serde::Serialize;
+
+use crate::{error::ApiError, state::AppState};
+
+pub fn routes() -> Router<AppState> {
+    let v1 = Router::new()
+        .route("/session", post(session::login).delete(session::logout))
+        .route("/me", get(session::me))
+        .route("/tokens", get(tokens::list).post(tokens::create))
+        .route("/tokens/{id}", delete(tokens::remove))
+        .route("/projects", get(projects::list).post(projects::create))
+        .route("/projects/{slug}", get(projects::show))
+        .route("/projects/{slug}/members", post(projects::set_member))
+        .route("/projects/{slug}/repos", get(repos::list).post(repos::create))
+        .route("/projects/{slug}/repos/{name}", get(repos::show))
+        .route("/admin/users", post(admin::create_user))
+        .fallback(|| async { ApiError::not_found() });
+    Router::new().nest("/api/v1", v1)
+}
+
+#[derive(Serialize)]
+pub struct UserDto {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub email: String,
+    pub is_admin: bool,
+}
+
+impl From<User> for UserDto {
+    fn from(u: User) -> Self {
+        UserDto { id: u.id, username: u.username, display_name: u.display_name, email: u.email, is_admin: u.is_admin }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ProjectDto {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    #[serde(serialize_with = "ser_role")]
+    pub role: Role,
+    pub created_at: DateTime<Utc>,
+}
+
+impl ProjectDto {
+    pub fn new(p: Project, role: Role) -> Self {
+        ProjectDto { slug: p.slug, name: p.name, description: p.description, role, created_at: p.created_at }
+    }
+}
+
+fn ser_role<S: serde::Serializer>(r: &Role, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(r.as_str())
+}
+
+/// Effective role of `user` in project `slug`. Non-members get 404 so existence is not revealed.
+pub async fn project_access(st: &AppState, user: &User, slug: &str) -> Result<(Project, Role), ApiError> {
+    let p = st.store.project_by_slug(slug).await?.ok_or_else(ApiError::not_found)?;
+    let role = if user.is_admin { Some(Role::Owner) } else { st.store.member_role(p.id, user.id).await? };
+    role.map(|r| (p, r)).ok_or_else(ApiError::not_found)
+}
+
+pub fn require(role: Role, needed: Role) -> Result<(), ApiError> {
+    if role >= needed {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!("requires {needed} role")))
+    }
+}

@@ -1,5 +1,6 @@
 //! Gamegit HTTP server.
 
+pub mod api;
 pub mod auth;
 pub mod config;
 pub mod error;
@@ -11,5 +12,5 @@ use axum::Router;
 use state::AppState;
 
 pub fn router(state: AppState) -> Router {
-    Router::new().merge(git_http::routes()).with_state(state)
+    Router::new().merge(api::routes()).merge(git_http::routes()).with_state(state)
 }
