@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ScoringProfile;
 use crate::lang::LangSpec;
 use crate::tree::{NNode, bound_names, shape, shape_in};
 use crate::units::Unit;
+use crate::{Fingerprint, ScoringProfile};
 
 pub type Renames = BTreeMap<Box<str>, Box<str>>;
 
@@ -23,11 +23,17 @@ pub enum Pairing {
 }
 
 /// Multiset of item hashes used for similarity.
-fn items(u: &Unit, spec: &LangSpec, renames: &Renames) -> BTreeMap<String, u32> {
+/// Sorted multiset of item hashes used for similarity, with its total count.
+struct Items {
+    counts: Vec<(Fingerprint, u32)>,
+    total: u64,
+}
+
+fn items(u: &Unit, spec: &LangSpec, renames: &Renames) -> Items {
     let bound = bound_names(&u.node, spec);
-    let mut out: BTreeMap<String, u32> = BTreeMap::new();
+    let mut out: BTreeMap<Fingerprint, u32> = BTreeMap::new();
     let mut add = |n: &NNode| {
-        *out.entry(shape_in(n, spec, renames, &bound, false).to_hex())
+        *out.entry(shape_in(n, spec, renames, &bound, false))
             .or_default() += 1;
     };
     fn statements<'a>(n: &'a NNode, spec: &LangSpec, acc: &mut Vec<&'a NNode>) {
@@ -47,19 +53,28 @@ fn items(u: &Unit, spec: &LangSpec, renames: &Renames) -> BTreeMap<String, u32> 
     for c in &u.node.children {
         add(c);
     }
-    out
+    let total = out.values().map(|&c| c as u64).sum();
+    Items {
+        counts: out.into_iter().collect(),
+        total,
+    }
 }
 
-fn similarity(a: &BTreeMap<String, u32>, b: &BTreeMap<String, u32>) -> u64 {
-    let mut inter = 0u64;
-    let mut union = 0u64;
-    let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-    for k in keys {
-        let x = *a.get(k).unwrap_or(&0) as u64;
-        let y = *b.get(k).unwrap_or(&0) as u64;
-        inter += x.min(y);
-        union += x.max(y);
+/// Multiset Jaccard similarity in ‰ (merge walk over sorted counts, no allocation).
+fn similarity(a: &Items, b: &Items) -> u64 {
+    let (mut i, mut j, mut inter) = (0, 0, 0u64);
+    while i < a.counts.len() && j < b.counts.len() {
+        match a.counts[i].0.cmp(&b.counts[j].0) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                inter += a.counts[i].1.min(b.counts[j].1) as u64;
+                i += 1;
+                j += 1;
+            }
+        }
     }
+    let union = a.total + b.total - inter;
     (inter * 1000).checked_div(union).unwrap_or(0)
 }
 
@@ -159,14 +174,25 @@ pub fn match_units(
         .collect();
     let new_items: Vec<_> = new.iter().map(|u| items(u, spec_of(u), &renames)).collect();
     let mut cands = Vec::new();
+    let mut compared = 0u64;
     for (j, n) in new.iter().enumerate() {
         if new_used[j] {
             continue;
         }
         for (i, o) in old.iter().enumerate() {
-            if old_used[i] || o.kind != n.kind || o.language != n.language {
+            if old_used[i] || o.kind != n.kind || o.language.family() != n.language.family() {
                 continue;
             }
+            // Jaccard ≤ smaller/larger: pairs whose sizes alone rule out the threshold are skipped.
+            let (x, y) = (old_items[i].total, new_items[j].total);
+            if x.min(y) * 1000 < x.max(y) * profile.similarity_permille {
+                continue;
+            }
+            // Bounded work on huge changes: past the budget, the rest stay added/removed.
+            if compared >= profile.max_similarity_pairs {
+                break;
+            }
+            compared += 1;
             let sim = similarity(&old_items[i], &new_items[j]);
             if sim >= profile.similarity_permille {
                 cands.push((std::cmp::Reverse(sim), j, i));

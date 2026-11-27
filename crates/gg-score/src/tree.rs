@@ -111,6 +111,10 @@ fn canonical_number(raw: &str) -> String {
     if s.ends_with('.') && s.len() > 1 {
         s.pop();
     }
+    // `1e+10` ≡ `1e10` (hex digits never contain `e+`).
+    if !s.starts_with("0x") {
+        s = s.replace("e+", "e");
+    }
     s
 }
 
@@ -143,7 +147,8 @@ fn build(
     field: Option<&'static str>,
 ) -> Option<NNode> {
     let kind = spec.names().kind(node.kind_id());
-    if spec.comment_kinds.contains(&kind) {
+    // A stray `;` is no statement at all.
+    if spec.comment_kinds.contains(&kind) || kind == "empty_statement" {
         return None;
     }
     if !node.is_named() && spec.drop_tokens.contains(&kind) {
@@ -184,9 +189,30 @@ fn build(
     }
     let mut children = Vec::with_capacity(node.child_count() as usize);
     let mut cursor = node.walk();
-    for (i, child) in node.children(&mut cursor).enumerate() {
+    let all: Vec<tree_sitter::Node<'_>> = node.children(&mut cursor).collect();
+    let raw_tokens = spec.token_tree_kinds.contains(&kind);
+    for (i, child) in all.iter().enumerate() {
         let f = spec.names().field(node.field_name_for_child(i as u32));
-        if let Some(n) = build(spec, child, src, f) {
+        let ck = spec.names().kind(child.kind_id());
+        // Inside macro arguments `,` and `;` carry meaning (`vec![0; n]` vs `vec![0, n]`);
+        // only a trailing comma before the closing delimiter is formatting.
+        if raw_tokens && !child.is_named() && (ck == "," || ck == ";") {
+            let next = all.get(i + 1).map(|n| spec.names().kind(n.kind_id()));
+            let trailing = ck == "," && matches!(next, None | Some(")" | "]" | "}"));
+            if !trailing {
+                let line = child.start_position().row as u32 + 1;
+                children.push(NNode {
+                    kind: ck,
+                    field: f,
+                    text: None,
+                    children: Vec::new(),
+                    line,
+                    end_line: line,
+                });
+            }
+            continue;
+        }
+        if let Some(n) = build(spec, *child, src, f) {
             children.push(n);
         }
     }
