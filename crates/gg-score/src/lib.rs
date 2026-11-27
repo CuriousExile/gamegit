@@ -10,6 +10,7 @@ pub use classify::{FileClass, Language, classify};
 pub use model::*;
 pub use profile::{SCORER_VERSION, ScoringProfile, curve};
 pub mod engine;
+pub mod fallback;
 pub mod features;
 pub mod lang;
 pub mod matching;

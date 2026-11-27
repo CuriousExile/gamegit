@@ -1,0 +1,21 @@
+:root {
+  --brass: #c8a040;
+  --ink: #1a1208;
+}
+
+.btn {
+  color: var(--ink);
+  background: var(--brass);
+  padding: 4px 12px;
+  border: 2px solid #3a2810;
+}
+
+.btn:hover {
+  filter: brightness(1.1);
+}
+
+@media (max-width: 600px) {
+  .btn {
+    padding: 2px 6px;
+  }
+}

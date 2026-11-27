@@ -1,3 +1,9 @@
+css/comments 0
+css/copy_paste 150
+css/formatting 0
+css/large_feature 8050
+css/move_only 0
+css/small_feature 1500
 go/clean 15600
 go/comments 0
 go/convoluted 20850
@@ -10,6 +16,12 @@ go/refactor 300
 go/rename_only 0
 go/small_feature 15600
 go/test_only 5474
+html/comments 0
+html/copy_paste 537
+html/formatting 0
+html/large_feature 20400
+html/move_only 0
+html/small_feature 5875
 javascript/clean 16800
 javascript/comments 0
 javascript/convoluted 20250
@@ -22,6 +34,9 @@ javascript/refactor 4300
 javascript/rename_only 0
 javascript/small_feature 10500
 javascript/test_only 4500
+other/shell_feature 150
+other/syntax_error 150
+other/yaml_reformat 0
 rust/clean 18600
 rust/comments 0
 rust/convoluted 20850

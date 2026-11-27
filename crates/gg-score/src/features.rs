@@ -128,6 +128,11 @@ impl Cx<'_> {
                 );
             }
         }
+        if let Some(extra) = fr.extra {
+            for (kind, sig, label) in extra(n) {
+                self.push(kind, sig, n.line, label);
+            }
+        }
         if fr.statement_kinds.contains(&n.kind) {
             self.push(
                 FeatureKind::Statement,

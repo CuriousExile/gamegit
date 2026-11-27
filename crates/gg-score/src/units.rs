@@ -97,7 +97,9 @@ impl Walk<'_> {
                     let members = head
                         .children
                         .iter()
-                        .position(|c| c.field == Some(body))
+                        .position(|c| {
+                            c.field == Some(body) || (c.kind == body && c.field.is_none())
+                        })
                         .map(|i| head.children.remove(i));
                     if let Some((kind, name)) = header {
                         let key = qualify(&name);

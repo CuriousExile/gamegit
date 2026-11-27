@@ -1,0 +1,4 @@
+rules = [
+    "small_feature < large_feature",
+    "copy_paste < small_feature",
+]
