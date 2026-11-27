@@ -14,7 +14,7 @@ use crate::{GitError, ObjectId};
 pub const MAX_DELTA_CHAIN: usize = 4096;
 const CACHE_BYTES: usize = 64 << 20;
 
-/// Resolved objects keyed by `(pack number, offset)`.
+/// Resolved objects keyed by `(pack identity, offset)`; cleared whenever the pack list changes.
 type CacheMap = HashMap<(usize, u64), (ObjectKind, Arc<Vec<u8>>)>;
 
 #[derive(Default)]
@@ -27,6 +27,8 @@ pub struct ObjectDb {
     dir: PathBuf,
     loose: Loose,
     packs: RwLock<Vec<Arc<Pack>>>,
+    /// Packs of a push under check (receive-pack quarantine); readable here only.
+    quarantine: RwLock<Vec<Arc<Pack>>>,
     cache: Mutex<Cache>,
 }
 
@@ -37,6 +39,7 @@ impl ObjectDb {
             loose: Loose::new(dir.clone()),
             dir,
             packs: RwLock::new(Vec::new()),
+            quarantine: RwLock::new(Vec::new()),
             cache: Mutex::new(Cache::default()),
         };
         let _ = db.reload();
@@ -85,12 +88,32 @@ impl ObjectDb {
         self.packs.read().expect("packs lock").clone()
     }
 
+    /// `(cache key, pack, offset)` of an object in a registered or quarantined pack.
     fn in_packs(&self, id: &ObjectId) -> Option<(usize, Arc<Pack>, u64)> {
-        let packs = self.packs.read().expect("packs lock");
-        packs
-            .iter()
-            .enumerate()
-            .find_map(|(i, p)| p.index.lookup(id).map(|o| (i, p.clone(), o)))
+        let find = |list: &[Arc<Pack>]| {
+            list.iter().find_map(|p| {
+                p.index
+                    .lookup(id)
+                    .map(|o| (Arc::as_ptr(p) as usize, p.clone(), o))
+            })
+        };
+        find(&self.packs.read().expect("packs lock"))
+            .or_else(|| find(&self.quarantine.read().expect("quarantine lock")))
+    }
+
+    /// Makes a not-yet-registered pack readable through this handle (and only it).
+    pub fn add_quarantine(&self, pack_path: &Path) -> Result<(), GitError> {
+        let pack = Pack::open(pack_path, &pack_path.with_extension("idx"))?;
+        self.quarantine
+            .write()
+            .expect("quarantine lock")
+            .push(Arc::new(pack));
+        Ok(())
+    }
+
+    pub fn clear_quarantine(&self) {
+        self.quarantine.write().expect("quarantine lock").clear();
+        self.cache.lock().expect("cache").map.clear();
     }
 
     pub fn contains(&self, id: &ObjectId) -> bool {
@@ -178,14 +201,48 @@ impl ObjectDb {
             .insert((pack_no, off), (kind, Arc::new(data.to_vec())));
     }
 
-    /// Kind and size (loose objects without inflating the body).
+    /// Kind and size from headers only: loose headers, pack entry headers and
+    /// delta result sizes (nothing is inflated beyond a few bytes).
     pub fn kind_and_size(&self, id: &ObjectId) -> Result<Option<(ObjectKind, u64)>, GitError> {
-        if self.in_packs(id).is_none()
-            && let Some(h) = self.loose.header(id)?
-        {
-            return Ok(Some(h));
+        self.kind_and_size_depth(id, 0)
+    }
+
+    fn kind_and_size_depth(
+        &self,
+        id: &ObjectId,
+        depth: usize,
+    ) -> Result<Option<(ObjectKind, u64)>, GitError> {
+        if depth > MAX_DELTA_CHAIN {
+            return Err(bad("delta chain too deep"));
         }
-        Ok(self.read(id)?.map(|(k, d)| (k, d.len() as u64)))
+        let Some((_, pack, offset)) = self.in_packs(id) else {
+            if let Some(h) = self.loose.header(id)? {
+                return Ok(Some(h));
+            }
+            self.reload()?;
+            return match self.in_packs(id) {
+                Some(_) => self.kind_and_size_depth(id, depth + 1),
+                None => Ok(None),
+            };
+        };
+        let first = pack.entry(offset)?;
+        let size = match first.kind {
+            EntryKind::Full(k) => return Ok(Some((k, first.size))),
+            _ => pack.delta_result_size(&first)?,
+        };
+        // The kind is the kind of the chain's base.
+        let mut e = first;
+        for _ in 0..MAX_DELTA_CHAIN {
+            match e.kind {
+                EntryKind::Full(k) => return Ok(Some((k, size))),
+                EntryKind::OfsDelta(base) => e = pack.entry(base)?,
+                EntryKind::RefDelta(base) => {
+                    let found = self.kind_and_size_depth(&base, depth + 1)?;
+                    return Ok(found.map(|(k, _)| (k, size)));
+                }
+            }
+        }
+        Err(bad("delta chain too deep"))
     }
 
     pub fn write_loose(&self, kind: ObjectKind, data: &[u8]) -> Result<ObjectId, GitError> {

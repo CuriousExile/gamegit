@@ -311,6 +311,22 @@ impl Pack {
         })
     }
 
+    /// Size of the object a delta entry produces (read from the delta's own header).
+    pub fn delta_result_size(&self, e: &Entry) -> Result<u64, GitError> {
+        let mut z = flate2::read::ZlibDecoder::new(io::BufReader::new(At {
+            file: &self.file,
+            pos: e.data_offset,
+        }));
+        let mut head = Vec::with_capacity(20);
+        Read::by_ref(&mut z)
+            .take(20)
+            .read_to_end(&mut head)
+            .map_err(|err| bad(format!("pack: corrupt delta: {err}")))?;
+        let mut pos = 0;
+        delta::read_size(&head, &mut pos)?;
+        delta::read_size(&head, &mut pos)
+    }
+
     pub fn inflate(&self, e: &Entry) -> Result<Vec<u8>, GitError> {
         let r = io::BufReader::new(At {
             file: &self.file,

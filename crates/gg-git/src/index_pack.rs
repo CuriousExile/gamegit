@@ -4,14 +4,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::FileExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flate2::{Decompress, FlushDecompress, Status};
 use sha1::{Digest, Sha1};
 
 use crate::loose::tempfile_in;
-use crate::object::{MAX_OBJECT_SIZE, ObjectKind, bad, header};
+use crate::object::{ObjectKind, bad, header};
 use crate::odb::MAX_DELTA_CHAIN;
 use crate::pack::delta::apply_delta;
 use crate::pack::write::entry_header;
@@ -19,9 +19,14 @@ use crate::pack::{At, EntryKind, read_entry_header, write_index};
 use crate::repo::Repository;
 use crate::{GitError, ObjectId};
 
+#[cfg(test)]
+thread_local! {
+    /// Deltas applied by index-pack on this thread (tests check linear work).
+    pub(crate) static DELTAS_APPLIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Largest pack accepted in one push.
 pub const MAX_PACK_BYTES: u64 = 16 << 30;
-const CACHE_BYTES: usize = 256 << 20;
 
 /// Removes temp files unless disarmed.
 struct TempGuard(Vec<PathBuf>);
@@ -111,6 +116,8 @@ fn spool(first: u8, input: &mut impl Read, file: &mut fs::File) -> Result<u64, G
         return Err(bad("pack: larger than the push limit"));
     }
     file.flush()?;
+    // Durable before anything can point at it.
+    file.sync_all()?;
     Ok(n)
 }
 
@@ -118,6 +125,21 @@ fn spool(first: u8, input: &mut impl Read, file: &mut fs::File) -> Result<u64, G
 /// indexes it, completes thin packs from the existing object database, and
 /// moves `pack-<sha>.{pack,idx}` into place. Nothing is left behind on error.
 pub fn index_pack(repo: &Repository, input: &mut impl Read) -> Result<Option<PathBuf>, GitError> {
+    let dir = repo.path.join("objects/pack");
+    let pack = index_pack_into(repo, input, &dir)?;
+    if pack.is_some() {
+        repo.odb.reload()?;
+    }
+    Ok(pack)
+}
+
+/// [`index_pack`] into `dir` without registering the pack (receive-pack's
+/// quarantine: the pack only becomes visible once a ref update is accepted).
+pub fn index_pack_into(
+    repo: &Repository,
+    input: &mut impl Read,
+    pack_dir: &Path,
+) -> Result<Option<PathBuf>, GitError> {
     let mut first = [0u8; 1];
     loop {
         match input.read(&mut first) {
@@ -127,7 +149,7 @@ pub fn index_pack(repo: &Repository, input: &mut impl Read) -> Result<Option<Pat
             Err(e) => return Err(e.into()),
         }
     }
-    let pack_dir = repo.path.join("objects/pack");
+    let pack_dir = pack_dir.to_path_buf();
     let (tmp_pack, mut file) = tempfile_in(&pack_dir)?;
     let mut guard = TempGuard(vec![tmp_pack.clone()]);
     let len = spool(first[0], input, &mut file)?;
@@ -162,8 +184,10 @@ pub fn index_pack(repo: &Repository, input: &mut impl Read) -> Result<Option<Pat
     let data_end = len - 20;
 
     // Pass 1: entry boundaries, CRCs, ids of whole objects.
-    let mut entries: Vec<RawEntry> = Vec::with_capacity(count as usize);
-    let mut ids: Vec<Option<(ObjectId, ObjectKind)>> = Vec::with_capacity(count as usize);
+    // The declared count is untrusted: reserve a bounded amount and let the vectors grow.
+    let reserve = (count as usize).min(1 << 16);
+    let mut entries: Vec<RawEntry> = Vec::with_capacity(reserve);
+    let mut ids: Vec<Option<(ObjectId, ObjectKind)>> = Vec::with_capacity(reserve);
     let mut pos = 12u64;
     for _ in 0..count {
         let mut hr =
@@ -198,100 +222,64 @@ pub fn index_pack(repo: &Repository, input: &mut impl Read) -> Result<Option<Pat
         return Err(bad("pack: unexpected data after the last object"));
     }
 
-    // Pass 2: resolve deltas (REF bases may come from this pack or the repository).
+    // Pass 2: resolve deltas depth-first from each base, applying every delta exactly once.
     let by_offset: HashMap<u64, usize> = entries
         .iter()
         .enumerate()
         .map(|(i, e)| (e.offset, i))
         .collect();
-    let mut by_id: HashMap<ObjectId, usize> = HashMap::new();
-    for (i, id) in ids.iter().enumerate() {
-        if let Some((oid, _)) = id {
-            by_id.insert(*oid, i);
+    let mut ofs_children: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut ref_children: HashMap<ObjectId, Vec<usize>> = HashMap::new();
+    for (i, e) in entries.iter().enumerate() {
+        match e.kind {
+            EntryKind::OfsDelta(off) => {
+                if !by_offset.contains_key(&off) {
+                    return Err(bad("pack: delta base is not an object start"));
+                }
+                ofs_children.entry(off).or_default().push(i);
+            }
+            EntryKind::RefDelta(oid) => ref_children.entry(oid).or_default().push(i),
+            EntryKind::Full(_) => {}
         }
     }
-    let mut cache: HashMap<usize, (ObjectKind, Arc<Vec<u8>>)> = HashMap::new();
-    let mut cache_bytes = 0usize;
+    let mut resolver = Resolver {
+        file: &file,
+        data_end,
+        entries: &entries,
+        ids: &mut ids,
+        ofs_children: &ofs_children,
+        ref_children: &ref_children,
+    };
+    for i in 0..entries.len() {
+        if let EntryKind::Full(kind) = entries[i].kind {
+            let (oid, _) = resolver.ids[i].expect("whole objects are hashed in pass 1");
+            let children = resolver.children(Some(entries[i].offset), &oid);
+            if !children.is_empty() {
+                let data = inflate_all(&file, entries[i].data_offset, data_end, entries[i].size)?;
+                resolver.resolve(kind, Arc::new(data), children)?;
+            }
+        }
+    }
+    // Thin pack: REF bases that are not in this pack come from the repository.
     let mut external: BTreeSet<ObjectId> = BTreeSet::new();
-    loop {
-        let mut progress = false;
-        let mut pending = false;
-        for i in 0..entries.len() {
-            if ids[i].is_some() {
-                continue;
-            }
-            // Follow the chain down to something whole.
-            let mut chain = vec![i];
-            let base: Option<(ObjectKind, Arc<Vec<u8>>)> = loop {
-                let cur = *chain.last().unwrap();
-                if let Some(hit) = cache.get(&cur) {
-                    chain.pop();
-                    break Some(hit.clone());
-                }
-                let e = &entries[cur];
-                match e.kind {
-                    EntryKind::Full(k) => {
-                        chain.pop();
-                        break Some((
-                            k,
-                            Arc::new(inflate_all(&file, e.data_offset, data_end, e.size)?),
-                        ));
-                    }
-                    EntryKind::OfsDelta(off) => {
-                        let b = *by_offset
-                            .get(&off)
-                            .ok_or_else(|| bad("pack: delta base is not an object start"))?;
-                        chain.push(b);
-                    }
-                    EntryKind::RefDelta(oid) => {
-                        if let Some(&b) = by_id.get(&oid) {
-                            chain.push(b);
-                        } else if let Some((k, d)) = repo.odb.read(&oid)? {
-                            external.insert(oid);
-                            break Some((k, Arc::new(d)));
-                        } else {
-                            break None;
-                        }
-                    }
-                }
-                if chain.len() > MAX_DELTA_CHAIN {
-                    return Err(bad("pack: delta chain too deep"));
-                }
-            };
-            let Some((kind, mut data)) = base else {
-                pending = true;
-                continue;
-            };
-            while let Some(j) = chain.pop() {
-                let e = &entries[j];
-                let delta = inflate_all(&file, e.data_offset, data_end, e.size)?;
-                let out = apply_delta(&data, &delta)?;
-                if out.len() as u64 > MAX_OBJECT_SIZE {
-                    return Err(bad("pack: object too large"));
-                }
-                data = Arc::new(out);
-                if ids[j].is_none() {
-                    let oid = crate::object::hash_object(kind, &data);
-                    ids[j] = Some((oid, kind));
-                    by_id.insert(oid, j);
-                    progress = true;
-                }
-                if data.len() < CACHE_BYTES / 16 {
-                    if cache_bytes + data.len() > CACHE_BYTES {
-                        cache.clear();
-                        cache_bytes = 0;
-                    }
-                    cache_bytes += data.len();
-                    cache.insert(j, (kind, data.clone()));
-                }
-            }
+    let mut ref_bases: Vec<&ObjectId> = ref_children.keys().collect();
+    ref_bases.sort();
+    for oid in ref_bases {
+        let waiting: Vec<usize> = ref_children[oid]
+            .iter()
+            .copied()
+            .filter(|&c| resolver.ids[c].is_none())
+            .collect();
+        if waiting.is_empty() {
+            continue;
         }
-        if !pending {
-            break;
+        if let Some((kind, data)) = repo.odb.read(oid)? {
+            external.insert(*oid);
+            resolver.resolve(kind, Arc::new(data), waiting)?;
         }
-        if !progress {
-            return Err(bad("pack: delta base missing"));
-        }
+    }
+    if resolver.ids.iter().any(|id| id.is_none()) {
+        return Err(bad("pack: delta base missing"));
     }
 
     // Thin pack: append the external bases so the pack stands alone.
@@ -361,8 +349,94 @@ pub fn index_pack(repo: &Repository, input: &mut impl Read) -> Result<Option<Pat
     write_index(&tmp_idx, &mut idx_entries, checksum)?;
     fs::rename(&final_tmp, &final_pack)?;
     fs::rename(&tmp_idx, &final_idx)?;
-    repo.odb.reload()?;
+    crate::refs::sync_dir(&pack_dir)?;
     Ok(Some(final_pack))
+}
+
+/// Depth-first delta resolution over one pack.
+struct Resolver<'a> {
+    file: &'a fs::File,
+    data_end: u64,
+    entries: &'a [RawEntry],
+    ids: &'a mut Vec<Option<(ObjectId, ObjectKind)>>,
+    ofs_children: &'a HashMap<u64, Vec<usize>>,
+    ref_children: &'a HashMap<ObjectId, Vec<usize>>,
+}
+
+struct Frame {
+    kind: ObjectKind,
+    data: Arc<Vec<u8>>,
+    children: Vec<usize>,
+    next: usize,
+    depth: usize,
+}
+
+impl Resolver<'_> {
+    /// Deltas based on the object at `offset` (in this pack) or with id `oid`.
+    fn children(&self, offset: Option<u64>, oid: &ObjectId) -> Vec<usize> {
+        let mut out: Vec<usize> = offset
+            .and_then(|o| self.ofs_children.get(&o))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(r) = self.ref_children.get(oid) {
+            out.extend(r.iter().copied().filter(|&c| self.ids[c].is_none()));
+        }
+        out
+    }
+
+    /// Applies every delta below a resolved base once. A parent's data is
+    /// released as soon as its last child has been produced.
+    fn resolve(
+        &mut self,
+        kind: ObjectKind,
+        data: Arc<Vec<u8>>,
+        children: Vec<usize>,
+    ) -> Result<(), GitError> {
+        let mut stack = vec![Frame {
+            kind,
+            data,
+            children,
+            next: 0,
+            depth: 0,
+        }];
+        while let Some(top) = stack.last_mut() {
+            if top.next >= top.children.len() {
+                stack.pop();
+                continue;
+            }
+            let child = top.children[top.next];
+            top.next += 1;
+            let (kind, base, depth) = (top.kind, top.data.clone(), top.depth + 1);
+            if top.next == top.children.len() {
+                stack.pop();
+            }
+            if depth > MAX_DELTA_CHAIN {
+                return Err(bad("pack: delta chain too deep"));
+            }
+            if self.ids[child].is_some() {
+                continue;
+            }
+            let e = &self.entries[child];
+            let delta = inflate_all(self.file, e.data_offset, self.data_end, e.size)?;
+            let out = apply_delta(&base, &delta)?;
+            drop(base);
+            #[cfg(test)]
+            DELTAS_APPLIED.with(|c| c.set(c.get() + 1));
+            let oid = crate::object::hash_object(kind, &out);
+            self.ids[child] = Some((oid, kind));
+            let next = self.children(Some(e.offset), &oid);
+            if !next.is_empty() {
+                stack.push(Frame {
+                    kind,
+                    data: Arc::new(out),
+                    children: next,
+                    next: 0,
+                    depth,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 struct HashWriter<'a>(&'a mut Sha1);
@@ -379,8 +453,6 @@ impl Write for HashWriter<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::object::{ObjectKind, hash_object};
     use crate::pack::write::{PackWriter, entry_header};

@@ -8,6 +8,10 @@ use crate::object::{ObjectKind, TreeEntry, bad, parse_commit, parse_tag, parse_t
 use crate::repo::Repository;
 use crate::{GitError, ObjectId};
 
+/// Deepest directory nesting diff and merge follow; deeper trees are refused
+/// with an error (instead of exhausting the thread's stack).
+pub const MAX_TREE_DEPTH: usize = 256;
+
 /// Minimum similarity (percent) for a delete/add pair to count as a rename (git's `-M`).
 pub const RENAME_THRESHOLD: u8 = 50;
 /// Above this many delete × add candidate pairs, only exact renames are detected.
@@ -56,7 +60,13 @@ fn diff_rec(
     b: Option<ObjectId>,
     prefix: &str,
     out: &mut Vec<TreeChange>,
+    depth: usize,
 ) -> Result<(), GitError> {
+    if depth > MAX_TREE_DEPTH {
+        return Err(bad(format!(
+            "tree deeper than {MAX_TREE_DEPTH} levels at {prefix}"
+        )));
+    }
     if a == b {
         return Ok(());
     }
@@ -82,7 +92,7 @@ fn diff_rec(
             .filter(|e| !e.is_tree())
             .map(|e| (e.mode, e.oid));
         if old_tree.is_some() || new_tree.is_some() {
-            diff_rec(repo, old_tree, new_tree, &path, out)?;
+            diff_rec(repo, old_tree, new_tree, &path, out, depth + 1)?;
         }
         if old_file != new_file {
             out.push(TreeChange {
@@ -227,7 +237,7 @@ pub fn diff_trees(
     let a = old.map(|o| tree_of(repo, o)).transpose()?;
     let b = tree_of(repo, new)?;
     let mut out = Vec::new();
-    diff_rec(repo, a, Some(b), "", &mut out)?;
+    diff_rec(repo, a, Some(b), "", &mut out, 0)?;
     if renames {
         detect_renames(repo, out)
     } else {
@@ -257,6 +267,52 @@ fn ancestors(repo: &Repository, start: ObjectId) -> Result<BTreeSet<ObjectId>, G
     Ok(seen)
 }
 
+const PARENT1: u8 = 1;
+const PARENT2: u8 = 2;
+const STALE: u8 = 4;
+const RESULT: u8 = 8;
+
+/// git's paint-down-to-common: walks newest-first from both sides and stops as
+/// soon as every queued commit is known to be below a common ancestor, so the
+/// cost follows the distance to the merge base, not the length of history.
+fn paint_down_to_common(
+    repo: &Repository,
+    a: ObjectId,
+    b: ObjectId,
+) -> Result<Vec<ObjectId>, GitError> {
+    use std::collections::{BinaryHeap, HashMap};
+    let mut flags: HashMap<ObjectId, u8> = HashMap::new();
+    let mut heap: BinaryHeap<(i64, ObjectId)> = BinaryHeap::new();
+    let mut results = Vec::new();
+    flags.insert(a, PARENT1);
+    heap.push((parents(repo, &a)?.1, a));
+    *flags.entry(b).or_default() |= PARENT2;
+    heap.push((parents(repo, &b)?.1, b));
+    while heap.iter().any(|(_, c)| flags[c] & STALE == 0) {
+        let Some((_, c)) = heap.pop() else { break };
+        let mut f = flags[&c] & (PARENT1 | PARENT2 | STALE);
+        if f & (PARENT1 | PARENT2) == (PARENT1 | PARENT2) {
+            if flags[&c] & RESULT == 0 {
+                *flags.get_mut(&c).expect("flagged") |= RESULT;
+                results.push(c);
+            }
+            f |= STALE;
+        }
+        for p in parents(repo, &c)?.0 {
+            let pf = flags.entry(p).or_default();
+            if *pf & f == f {
+                continue;
+            }
+            *pf |= f;
+            heap.push((parents(repo, &p)?.1, p));
+        }
+    }
+    Ok(results
+        .into_iter()
+        .filter(|c| flags[c] & STALE == 0)
+        .collect())
+}
+
 /// Best common ancestor of two commits: a common ancestor that is not an
 /// ancestor of another common ancestor; ties broken by newest commit time,
 /// then smallest id (deterministic for criss-cross histories).
@@ -265,22 +321,24 @@ pub fn merge_base(
     a: ObjectId,
     b: ObjectId,
 ) -> Result<Option<ObjectId>, GitError> {
-    let of_a = ancestors(repo, a)?;
-    let of_b = ancestors(repo, b)?;
-    let common: Vec<ObjectId> = of_a.intersection(&of_b).copied().collect();
-    if common.is_empty() {
-        return Ok(None);
+    if a == b {
+        return Ok(Some(a));
     }
-    let mut below: BTreeSet<ObjectId> = BTreeSet::new();
-    for c in &common {
-        for p in parents(repo, c)?.0 {
-            if !below.contains(&p) {
-                below.extend(ancestors(repo, p)?);
+    let mut candidates = paint_down_to_common(repo, a, b)?;
+    if candidates.len() > 1 {
+        // Criss-cross (rare): drop candidates below another candidate.
+        let mut below: BTreeSet<ObjectId> = BTreeSet::new();
+        for c in &candidates {
+            for p in parents(repo, c)?.0 {
+                if !below.contains(&p) {
+                    below.extend(ancestors(repo, p)?);
+                }
             }
         }
+        candidates.retain(|c| !below.contains(c));
     }
     let mut best: Vec<(i64, ObjectId)> = Vec::new();
-    for c in common.into_iter().filter(|c| !below.contains(c)) {
+    for c in candidates {
         best.push((parents(repo, &c)?.1, c));
     }
     best.sort_by(|x, y| y.0.cmp(&x.0).then(x.1.cmp(&y.1)));

@@ -40,6 +40,8 @@ pub enum RefError {
     Invalid,
     /// Not applied because another update of an atomic transaction failed.
     Aborted,
+    /// A ref with this name as a directory (or a parent of it as a file) exists.
+    NameConflict,
     Io(String),
 }
 
@@ -50,6 +52,7 @@ impl std::fmt::Display for RefError {
             RefError::Busy => f.write_str("failed to lock"),
             RefError::Invalid => f.write_str("funny refname"),
             RefError::Aborted => f.write_str("atomic push failed"),
+            RefError::NameConflict => f.write_str("refname conflict with an existing ref"),
             RefError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -192,10 +195,38 @@ impl RefStore {
     pub fn transaction(&self, updates: &[RefUpdate], atomic: bool) -> Vec<Result<(), RefError>> {
         let mut results: Vec<Result<(), RefError>> = vec![Ok(()); updates.len()];
         let mut locks: Vec<Option<PathBuf>> = vec![None; updates.len()];
+        // A ref may not be a "directory" of another (refs/heads/a vs refs/heads/a/b):
+        // git cannot check out or clone such a pair.
+        let deleting: std::collections::BTreeSet<&str> = updates
+            .iter()
+            .filter(|u| u.new.is_none())
+            .map(|u| u.name.as_str())
+            .collect();
+        let mut names: Vec<String> = match self.list() {
+            Ok(l) => l
+                .into_iter()
+                .map(|r| r.name)
+                .filter(|n| !deleting.contains(n.as_str()))
+                .collect(),
+            Err(e) => return vec![Err(RefError::Io(e.to_string())); updates.len()],
+        };
+        let clashes = |names: &[String], name: &str| {
+            names.iter().any(|n| {
+                n.len() != name.len()
+                    && (n.starts_with(&format!("{name}/")) || name.starts_with(&format!("{n}/")))
+            })
+        };
         for (i, u) in updates.iter().enumerate() {
             if !check_ref_name(&u.name) {
                 results[i] = Err(RefError::Invalid);
                 continue;
+            }
+            if u.new.is_some() {
+                if clashes(&names, &u.name) {
+                    results[i] = Err(RefError::NameConflict);
+                    continue;
+                }
+                names.push(u.name.clone());
             }
             match self.lock(&u.name) {
                 Ok(l) => locks[i] = Some(l),
@@ -252,7 +283,8 @@ impl RefStore {
                         f.write_all(format!("{id}\n").as_bytes())?;
                         f.sync_all()
                     })
-                    .and_then(|()| fs::rename(lock, &path)),
+                    .and_then(|()| fs::rename(lock, &path))
+                    .and_then(|()| sync_dir(path.parent().expect("ref dir"))),
                 None => {
                     let r = match fs::remove_file(&path) {
                         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -358,9 +390,17 @@ fn release(lock: &Option<PathBuf>) {
 /// Writes via a temp file and rename.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), GitError> {
     let tmp = path.with_extension("tmp-write");
-    fs::write(&tmp, data)?;
+    let mut f = fs::File::create(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
     fs::rename(&tmp, path)?;
+    sync_dir(path.parent().expect("parent dir"))?;
     Ok(())
+}
+
+/// Makes a rename in `dir` durable (the directory entry itself is flushed).
+pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    fs::File::open(dir)?.sync_all()
 }
 
 #[cfg(test)]
