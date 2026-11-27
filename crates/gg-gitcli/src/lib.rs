@@ -6,7 +6,8 @@ use std::{
 };
 
 use gg_backend::{
-    BoxRead, ChangedFile, GitBackend, GitError, ObjectId, RefEntry, Service, TreeChange,
+    BoxRead, ChangedFile, GitBackend, GitError, MergeOutcome, ObjectId, RefEntry, Service,
+    Signature, TreeChange,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -406,6 +407,122 @@ impl GitBackend for GitCliBackend {
         let mut c = self.at(repo);
         c.args(["cat-file", "blob", &oid.to_string()]);
         self.run(c).await
+    }
+
+    async fn merge_commits(
+        &self,
+        repo: &Path,
+        ours: ObjectId,
+        theirs: ObjectId,
+    ) -> Result<MergeOutcome, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args([
+            "merge-tree",
+            "--write-tree",
+            "-z",
+            "--name-only",
+            "--no-messages",
+            &ours.to_string(),
+            &theirs.to_string(),
+        ]);
+        let out = c.output().await?;
+        let mut fields = out
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|f| !f.is_empty())
+            .map(|f| String::from_utf8_lossy(f).into_owned());
+        let tree = fields.next();
+        match out.status.code() {
+            Some(0) => {
+                let tree =
+                    tree.ok_or_else(|| GitError::Protocol("merge-tree printed no tree".into()))?;
+                tree.trim()
+                    .parse()
+                    .map(MergeOutcome::Clean)
+                    .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))
+            }
+            Some(1) => {
+                let mut paths: Vec<String> = fields.collect();
+                paths.sort();
+                paths.dedup();
+                Ok(MergeOutcome::Conflicts(paths))
+            }
+            _ => Err(GitError::Process(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            )),
+        }
+    }
+
+    async fn commit_tree(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        parents: &[ObjectId],
+        author: &Signature,
+        committer: &Signature,
+        message: &str,
+    ) -> Result<ObjectId, GitError> {
+        ensure_repo(repo)?;
+        let date = |s: &Signature| {
+            let m = s.offset_minutes.unsigned_abs();
+            format!(
+                "{} {}{:02}{:02}",
+                s.time,
+                if s.offset_minutes < 0 { '-' } else { '+' },
+                m / 60,
+                m % 60
+            )
+        };
+        let mut c = self.at(repo);
+        c.args(["commit-tree", "--no-gpg-sign", &tree.to_string()]);
+        for p in parents {
+            c.arg("-p").arg(p.to_string());
+        }
+        c.args(["-F", "-"])
+            .env("GIT_AUTHOR_NAME", &author.name)
+            .env("GIT_AUTHOR_EMAIL", &author.email)
+            .env("GIT_AUTHOR_DATE", date(author))
+            .env("GIT_COMMITTER_NAME", &committer.name)
+            .env("GIT_COMMITTER_EMAIL", &committer.email)
+            .env("GIT_COMMITTER_DATE", date(committer))
+            .stdin(Stdio::piped());
+        let mut child = c.spawn()?;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin.write_all(message.as_bytes()).await?;
+        drop(stdin);
+        let out = child.wait_with_output().await?;
+        if !out.status.success() {
+            return Err(GitError::Process(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))
+    }
+
+    async fn update_ref(
+        &self,
+        repo: &Path,
+        name: &str,
+        old: Option<ObjectId>,
+        new: ObjectId,
+    ) -> Result<(), GitError> {
+        ensure_repo(repo)?;
+        let old = old.map_or_else(|| ZERO_OID.to_string(), |o| o.to_string());
+        let mut c = self.at(repo);
+        c.args(["update-ref", "--no-deref", name, &new.to_string(), &old]);
+        let out = c.output().await?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(GitError::Protocol(format!(
+                "cannot update {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )))
+        }
     }
 
     async fn maintain(&self, repo: &Path) -> Result<(), GitError> {

@@ -4,6 +4,7 @@ pub mod diff;
 pub mod index_pack;
 pub mod loose;
 pub mod maintain;
+pub mod merge;
 pub mod object;
 pub mod odb;
 pub mod pack;
@@ -79,6 +80,56 @@ impl GitBackend for NativeBackend {
             None => Err(GitError::NotFound),
         })
         .await
+    }
+
+    async fn merge_commits(
+        &self,
+        repo: &Path,
+        ours: ObjectId,
+        theirs: ObjectId,
+    ) -> Result<gg_backend::MergeOutcome, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || merge::merge_commits(&Repository::open(&repo)?, ours, theirs)).await
+    }
+
+    async fn commit_tree(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        parents: &[ObjectId],
+        author: &gg_backend::Signature,
+        committer: &gg_backend::Signature,
+        message: &str,
+    ) -> Result<ObjectId, GitError> {
+        let (repo, parents, author, committer, message) = (
+            repo.to_path_buf(),
+            parents.to_vec(),
+            author.clone(),
+            committer.clone(),
+            message.to_string(),
+        );
+        blocking(move || {
+            merge::commit_tree(
+                &Repository::open(&repo)?,
+                tree,
+                &parents,
+                &author,
+                &committer,
+                &message,
+            )
+        })
+        .await
+    }
+
+    async fn update_ref(
+        &self,
+        repo: &Path,
+        name: &str,
+        old: Option<ObjectId>,
+        new: ObjectId,
+    ) -> Result<(), GitError> {
+        let (repo, name) = (repo.to_path_buf(), name.to_string());
+        blocking(move || merge::update_ref(&Repository::open(&repo)?, &name, old, new)).await
     }
 
     async fn maintain(&self, repo: &Path) -> Result<(), GitError> {
