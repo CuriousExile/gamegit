@@ -48,6 +48,14 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum AdminCmd {
+    /// Repack repositories into one pack each (all, or one `project/repo`)
+    Repack {
+        #[arg(long, default_value = "gamegit.toml")]
+        config: PathBuf,
+        /// Only this repository, as `project/repo`
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// Create a local user account
     CreateUser {
         #[arg(long, default_value = "gamegit.toml")]
@@ -98,6 +106,34 @@ async fn main() -> anyhow::Result<()> {
             let store = gg_store::Store::connect(&cfg.database_url).await?;
             store.migrate().await?;
             tracing::info!("migrations applied");
+        }
+        Cmd::Admin {
+            cmd: AdminCmd::Repack { config, repo },
+        } => {
+            let cfg = config::Config::load(&config)?;
+            let st = state::build_state(cfg).await?;
+            let mut targets = Vec::new();
+            for p in st.store.projects_for_user(0, true).await? {
+                for r in st.store.repos_for_project(p.id).await? {
+                    let name = format!("{}/{}", p.slug, r.name);
+                    if repo.as_deref().is_none_or(|want| want == name) {
+                        targets.push((name, r.id));
+                    }
+                }
+            }
+            if let Some(want) = &repo {
+                anyhow::ensure!(!targets.is_empty(), "no repository {want}");
+            }
+            for (name, id) in targets {
+                // Same lock as pushes: a repack never races a push in this process.
+                let lock = st.push_lock(id);
+                let _guard = lock.lock().await;
+                st.git
+                    .maintain(&st.repo_dir(id))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+                println!("repacked {name}");
+            }
         }
         Cmd::Admin {
             cmd:
