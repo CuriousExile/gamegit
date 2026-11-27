@@ -58,6 +58,11 @@ fn has_dir(path: &str, dir: &str) -> bool {
     path.starts_with(&format!("{dir}/")) || path.contains(&format!("/{dir}/"))
 }
 
+/// Whether a path has a structural frontend (used to limit what callers load).
+pub fn analysable_path(path: &str) -> bool {
+    language_of(path.rsplit('/').next().unwrap_or(path)).is_some()
+}
+
 fn language_of(name: &str) -> Option<Language> {
     let ext = name.rsplit_once('.')?.1;
     Some(match ext {

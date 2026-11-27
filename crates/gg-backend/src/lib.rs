@@ -66,6 +66,14 @@ pub struct RefUpdate {
     pub new: Option<ObjectId>,
 }
 
+/// One file that differs between two commits; `None` = absent on that side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub old: Option<Vec<u8>>,
+    pub new: Option<Vec<u8>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     UploadPack,

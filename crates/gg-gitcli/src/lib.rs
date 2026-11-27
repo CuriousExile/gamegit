@@ -5,9 +5,9 @@ use std::{
     process::Stdio,
 };
 
-use gg_backend::{BoxRead, GitBackend, GitError, ObjectId, RefEntry, Service};
+use gg_backend::{BoxRead, ChangedFile, GitBackend, GitError, ObjectId, RefEntry, Service};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::Command,
 };
 
@@ -63,6 +63,179 @@ impl GitCliBackend {
             ));
         }
         Ok(out.stdout)
+    }
+}
+
+const ZERO_OID: &str = "0000000000000000000000000000000000000000";
+const GITLINK_MODE: &str = "160000";
+
+/// Read access to trees and diffs, used by `gamegit score`. Milestone 4 lifts
+/// these into `GitBackend`. `repo` may be a bare or a non-bare repository.
+impl GitCliBackend {
+    fn at(&self, repo: &Path) -> Command {
+        let mut c = self.cmd(None);
+        c.arg("-C").arg(repo);
+        c
+    }
+
+    pub async fn merge_base(&self, repo: &Path, a: &str, b: &str) -> Result<ObjectId, GitError> {
+        let mut c = self.at(repo);
+        c.args(["merge-base", "--end-of-options", a, b]);
+        let out = self.run(c).await?;
+        String::from_utf8_lossy(&out)
+            .trim()
+            .parse()
+            .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))
+    }
+
+    /// Files that differ between `base` and `head` (no rename detection: the
+    /// scorer pairs moved code itself), with both sides' contents.
+    pub async fn changed_files(
+        &self,
+        repo: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<ChangedFile>, GitError> {
+        let mut c = self.at(repo);
+        c.args([
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--no-commit-id",
+            "--end-of-options",
+            base,
+            head,
+        ]);
+        let out = self.run(c).await?;
+        // Raw format: ":<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0".
+        let mut fields = out.split(|&b| b == 0).filter(|f| !f.is_empty());
+        let mut entries = Vec::new();
+        while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+            let meta = String::from_utf8_lossy(meta);
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let [old_mode, new_mode, old_oid, new_oid, ..] = parts[..] else {
+                return Err(GitError::Protocol(format!("bad diff-tree line {meta:?}")));
+            };
+            let blob = |mode: &str, oid: &str| {
+                (oid != ZERO_OID && mode != GITLINK_MODE).then(|| oid.to_string())
+            };
+            entries.push((
+                String::from_utf8_lossy(path).into_owned(),
+                blob(old_mode, old_oid),
+                blob(new_mode, new_oid),
+            ));
+        }
+        let wanted: Vec<String> = entries
+            .iter()
+            .flat_map(|(_, o, n)| [o.clone(), n.clone()])
+            .flatten()
+            .collect();
+        let mut blobs = self.cat_blobs(repo, &wanted).await?.into_iter();
+        let mut files = Vec::with_capacity(entries.len());
+        for (path, o, n) in entries {
+            let old = if o.is_some() {
+                blobs.next().flatten()
+            } else {
+                None
+            };
+            let new = if n.is_some() {
+                blobs.next().flatten()
+            } else {
+                None
+            };
+            files.push(ChangedFile { path, old, new });
+        }
+        Ok(files)
+    }
+
+    /// All blobs at `rev` whose path passes `keep`, sorted by path.
+    pub async fn tree_blobs(
+        &self,
+        repo: &Path,
+        rev: &str,
+        keep: &(dyn Fn(&str) -> bool + Sync),
+    ) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+        let mut c = self.at(repo);
+        c.args([
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--end-of-options",
+            rev,
+        ]);
+        let out = self.run(c).await?;
+        let mut picked = Vec::new();
+        for entry in out.split(|&b| b == 0).filter(|e| !e.is_empty()) {
+            let entry = String::from_utf8_lossy(entry);
+            let Some((meta, path)) = entry.split_once('\t') else {
+                continue;
+            };
+            let parts: Vec<&str> = meta.split(' ').collect();
+            if parts.get(1) == Some(&"blob") && keep(path) {
+                picked.push((path.to_string(), parts[2].to_string()));
+            }
+        }
+        picked.sort();
+        let oids: Vec<String> = picked.iter().map(|(_, o)| o.clone()).collect();
+        let blobs = self.cat_blobs(repo, &oids).await?;
+        Ok(picked
+            .into_iter()
+            .zip(blobs)
+            .filter_map(|((p, _), b)| b.map(|b| (p, b)))
+            .collect())
+    }
+
+    /// Contents of many objects through one `cat-file --batch` process.
+    async fn cat_blobs(
+        &self,
+        repo: &Path,
+        oids: &[String],
+    ) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+        if oids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut c = self.at(repo);
+        c.args(["cat-file", "--batch"]).stdin(Stdio::piped());
+        let mut child = c.spawn()?;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let request: Vec<u8> = oids
+            .iter()
+            .flat_map(|o| format!("{o}\n").into_bytes())
+            .collect();
+        // Written concurrently: git's output could otherwise fill the pipe and deadlock.
+        let writer = tokio::spawn(async move {
+            let r = stdin.write_all(&request).await;
+            drop(stdin);
+            r
+        });
+        let mut out = BufReader::new(child.stdout.take().expect("piped stdout"));
+        let mut blobs = Vec::with_capacity(oids.len());
+        for _ in oids {
+            let mut header = String::new();
+            out.read_line(&mut header).await?;
+            let parts: Vec<&str> = header.trim_end().split(' ').collect();
+            if parts.get(1) == Some(&"missing") || parts.len() < 3 {
+                blobs.push(None);
+                continue;
+            }
+            let size: usize = parts[2]
+                .parse()
+                .map_err(|_| GitError::Protocol(format!("bad cat-file header {header:?}")))?;
+            let mut buf = vec![0u8; size + 1];
+            out.read_exact(&mut buf).await?;
+            buf.pop();
+            blobs.push((parts[1] == "blob").then_some(buf));
+        }
+        writer
+            .await
+            .map_err(|e| GitError::Process(e.to_string()))??;
+        let status = child.wait().await?;
+        if !status.success() {
+            return Err(GitError::Process(format!("cat-file exited with {status}")));
+        }
+        Ok(blobs)
     }
 }
 

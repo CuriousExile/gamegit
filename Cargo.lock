@@ -861,6 +861,7 @@ dependencies = [
  "futures-util",
  "gg-backend",
  "gg-gitcli",
+ "gg-score",
  "gg-store",
  "mime_guess",
  "rand",

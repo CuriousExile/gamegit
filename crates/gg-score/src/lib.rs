@@ -7,7 +7,7 @@ pub mod model;
 pub mod profile;
 pub mod revert;
 
-pub use classify::{FileClass, Language, classify};
+pub use classify::{FileClass, Language, analysable_path, classify};
 pub use model::*;
 pub use profile::{SCORER_VERSION, ScoringProfile, curve};
 pub mod engine;
