@@ -1,0 +1,39 @@
+//! Shared application state.
+
+use std::{path::PathBuf, sync::Arc};
+
+use gg_backend::GitBackend;
+use gg_store::Store;
+
+use crate::config::{Config, GitMode};
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Store,
+    pub git: Arc<dyn GitBackend>,
+    pub config: Arc<Config>,
+}
+
+impl AppState {
+    /// Creates `<data_dir>/repos` if needed.
+    pub fn new(store: Store, git: Arc<dyn GitBackend>, config: Config) -> anyhow::Result<AppState> {
+        std::fs::create_dir_all(config.data_dir.join("repos"))?;
+        Ok(AppState { store, git, config: Arc::new(config) })
+    }
+
+    /// On-disk location of a repository. Always id-based, never derived from user input.
+    pub fn repo_dir(&self, repo_id: i64) -> PathBuf {
+        self.config.data_dir.join("repos").join(format!("{repo_id}.git"))
+    }
+}
+
+/// Connects to the database, applies migrations and selects the git backend.
+pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
+    let git: Arc<dyn GitBackend> = match cfg.git_mode {
+        GitMode::GitBinary => Arc::new(gg_gitcli::GitCliBackend::new()?),
+        GitMode::Native => anyhow::bail!("native git mode arrives in milestone 3; use git_mode = \"git-binary\""),
+    };
+    let store = Store::connect(&cfg.database_url).await?;
+    store.migrate().await?;
+    AppState::new(store, git, cfg)
+}

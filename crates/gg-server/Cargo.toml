@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "gamegit"
 path = "src/main.rs"
@@ -16,6 +19,24 @@ clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+gg-backend = { path = "../gg-backend" }
+gg-gitcli = { path = "../gg-gitcli" }
+gg-store = { path = "../gg-store" }
+axum = "0.8"
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+data-encoding = "2"
+base64 = "0.22"
+async-compression = { version = "0.4", features = ["tokio", "gzip"] }
+tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+serde_json = "1"
+thiserror.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+reqwest = { version = "0.12", default-features = false }
+async-compression = { version = "0.4", features = ["tokio", "gzip"] }
