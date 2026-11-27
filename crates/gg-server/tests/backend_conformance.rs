@@ -167,3 +167,197 @@ async fn backends_agree_on_merge_base_and_blobs() {
         assert_eq!(be.read_blob(&repo, blob).await.unwrap(), b"side\n");
     }
 }
+
+use gg_backend::{MergeOutcome, Signature};
+
+/// Repo with `main` and `side` branching from a common base; returns (repo, main tip, side tip).
+fn branches(
+    setup: impl Fn(&Path),
+    on_main: impl Fn(&Path),
+    on_side: impl Fn(&Path),
+) -> (tempfile::TempDir, PathBuf, ObjectId, ObjectId) {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = tmp.path().join("w");
+    std::fs::create_dir(&w).unwrap();
+    git(&w, &["init", "-q"]);
+    setup(&w);
+    let base = commit(&w, "base");
+    on_main(&w);
+    let main = commit(&w, "main");
+    git(&w, &["checkout", "-q", "-b", "side", &base.to_string()]);
+    on_side(&w);
+    let side = commit(&w, "side");
+    (tmp, w.join(".git"), main, side)
+}
+
+const TEXT: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+
+#[tokio::test]
+async fn backends_agree_on_merges() {
+    type Edit = fn(&Path);
+    let scenarios: Vec<(&str, Edit, Edit, Edit, bool)> = vec![
+        (
+            "disjoint files",
+            |w| {
+                write(w, "a.txt", TEXT);
+                write(w, "b.txt", TEXT);
+            },
+            |w| write(w, "a.txt", "changed a\n"),
+            |w| write(w, "b/new.txt", "side\n"),
+            true,
+        ),
+        (
+            "same change both sides",
+            |w| write(w, "a.txt", TEXT),
+            |w| write(w, "a.txt", &TEXT.replace("two", "TWO")),
+            |w| write(w, "a.txt", &TEXT.replace("two", "TWO")),
+            true,
+        ),
+        (
+            "non-overlapping hunks",
+            |w| write(w, "a.txt", TEXT),
+            |w| write(w, "a.txt", &TEXT.replace("two", "TWO")),
+            |w| write(w, "a.txt", &TEXT.replace("seven", "SEVEN")),
+            true,
+        ),
+        (
+            "overlapping hunks",
+            |w| write(w, "a.txt", TEXT),
+            |w| write(w, "a.txt", &TEXT.replace("four", "FOUR")),
+            |w| write(w, "a.txt", &TEXT.replace("four", "4")),
+            false,
+        ),
+        (
+            "delete/modify",
+            |w| {
+                write(w, "a.txt", TEXT);
+                write(w, "keep.txt", "k\n");
+            },
+            |w| std::fs::remove_file(w.join("a.txt")).unwrap(),
+            |w| write(w, "a.txt", &TEXT.replace("one", "ONE")),
+            false,
+        ),
+        (
+            "add/add different",
+            |w| write(w, "keep.txt", "k\n"),
+            |w| write(w, "new.txt", "mine\n"),
+            |w| write(w, "new.txt", "theirs\n"),
+            false,
+        ),
+        (
+            "nested and mode",
+            |w| {
+                write(w, "src/x/y.rs", TEXT);
+                write(w, "run.sh", "echo\n");
+            },
+            |w| write(w, "src/x/y.rs", &TEXT.replace("eight", "EIGHT")),
+            |w| {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(w.join("run.sh"), std::fs::Permissions::from_mode(0o755))
+                    .unwrap();
+                write(w, "src/z.rs", "z\n");
+            },
+            true,
+        ),
+    ];
+    for (name, setup, on_main, on_side, clean) in scenarios {
+        let (_tmp, repo, main, side) = branches(setup, on_main, on_side);
+        let mut outcomes = Vec::new();
+        for (be_name, be) in backends() {
+            let out = be
+                .merge_commits(&repo, main, side)
+                .await
+                .unwrap_or_else(|e| panic!("{name} / {be_name}: {e}"));
+            outcomes.push(out);
+        }
+        assert_eq!(outcomes[0], outcomes[1], "{name}");
+        assert_eq!(
+            matches!(outcomes[0], MergeOutcome::Clean(_)),
+            clean,
+            "{name}: {:?}",
+            outcomes[0]
+        );
+    }
+}
+
+#[tokio::test]
+async fn commit_tree_and_update_ref_create_merge_commit() {
+    let (_tmp, repo, main, side) = branches(
+        |w| write(w, "a.txt", TEXT),
+        |w| write(w, "m.txt", "m\n"),
+        |w| write(w, "s.txt", "s\n"),
+    );
+    let author = Signature {
+        name: "Quest Master".into(),
+        email: "qm@example.invalid".into(),
+        time: 1_700_000_100,
+        offset_minutes: 90,
+    };
+    let committer = Signature {
+        name: "Gamegit".into(),
+        email: "bot@example.invalid".into(),
+        time: 1_700_000_200,
+        offset_minutes: -300,
+    };
+    let mut ids = Vec::new();
+    for (name, be) in backends() {
+        let MergeOutcome::Clean(tree) = be.merge_commits(&repo, main, side).await.unwrap() else {
+            panic!("{name}: conflict")
+        };
+        let id = be
+            .commit_tree(
+                &repo,
+                tree,
+                &[main, side],
+                &author,
+                &committer,
+                "Merge side into main\n\nQuest #7\n",
+            )
+            .await
+            .unwrap();
+        ids.push(id);
+    }
+    assert_eq!(ids[0], ids[1], "same inputs, same commit");
+    let all = backends();
+    let (native, cli) = (&all[1].1, &all[0].1);
+    native
+        .update_ref(&repo, "refs/heads/merged", None, ids[0])
+        .await
+        .unwrap();
+    assert!(
+        native
+            .update_ref(&repo, "refs/heads/merged", None, main)
+            .await
+            .is_err(),
+        "must not exist"
+    );
+    assert!(
+        cli.update_ref(&repo, "refs/heads/merged", Some(main), side)
+            .await
+            .is_err(),
+        "stale old value"
+    );
+    cli.update_ref(&repo, "refs/heads/merged", Some(ids[0]), side)
+        .await
+        .unwrap();
+    native
+        .update_ref(&repo, "refs/heads/merged", Some(side), ids[0])
+        .await
+        .unwrap();
+    let w = repo.parent().unwrap();
+    assert_eq!(git(w, &["rev-parse", "merged"]), ids[0].to_string());
+    assert_eq!(
+        git(
+            w,
+            &[
+                "log",
+                "-1",
+                "--format=%an|%ae|%ad|%cn|%cd",
+                "--date=raw",
+                "merged"
+            ]
+        ),
+        "Quest Master|qm@example.invalid|1700000100 +0130|Gamegit|1700000200 -0500"
+    );
+    git(w, &["fsck", "--strict"]);
+}

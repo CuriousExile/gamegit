@@ -86,6 +86,24 @@ pub struct TreeChange {
     pub similarity: Option<u8>,
 }
 
+/// Result of a three-way merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeOutcome {
+    /// The merged tree.
+    Clean(ObjectId),
+    /// Paths that could not be merged automatically, sorted.
+    Conflicts(Vec<String>),
+}
+
+/// Author or committer identity with time (`offset_minutes` east of UTC).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+    pub time: i64,
+    pub offset_minutes: i32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     UploadPack,
@@ -148,6 +166,31 @@ pub trait GitBackend: Send + Sync {
     ) -> Result<Vec<TreeChange>, GitError>;
     /// Contents of a blob.
     async fn read_blob(&self, repo: &Path, oid: ObjectId) -> Result<Vec<u8>, GitError>;
+    /// Three-way merge of two commits over their merge base.
+    async fn merge_commits(
+        &self,
+        repo: &Path,
+        ours: ObjectId,
+        theirs: ObjectId,
+    ) -> Result<MergeOutcome, GitError>;
+    /// Writes a commit object.
+    async fn commit_tree(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        parents: &[ObjectId],
+        author: &Signature,
+        committer: &Signature,
+        message: &str,
+    ) -> Result<ObjectId, GitError>;
+    /// Compare-and-swap ref update (`old: None` = the ref must not exist).
+    async fn update_ref(
+        &self,
+        repo: &Path,
+        name: &str,
+        old: Option<ObjectId>,
+        new: ObjectId,
+    ) -> Result<(), GitError>;
     /// Stateless-RPC request/response, streamed in both directions.
     async fn serve(
         &self,
