@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-mod config;
+use gg_server::{auth, config, state};
 
 #[derive(Parser)]
 #[command(name = "gamegit", about = "Gamegit — a self-hosted git platform where developers are players")]
@@ -54,13 +54,35 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Serve { config } | Cmd::Migrate { config } => {
-            let _cfg = config::Config::load(&config)?;
-            tracing::warn!("not yet implemented");
+        Cmd::Serve { config } => {
+            let cfg = config::Config::load(&config)?;
+            let listen = cfg.listen;
+            let st = state::build_state(cfg).await?;
+            let listener = tokio::net::TcpListener::bind(listen).await?;
+            tracing::info!("gamegit listening on http://{listen}");
+            axum::serve(listener, gg_server::router(st)).await?;
         }
-        Cmd::Admin { cmd: AdminCmd::CreateUser { config, .. } } => {
-            let _cfg = config::Config::load(&config)?;
-            tracing::warn!("not yet implemented");
+        Cmd::Migrate { config } => {
+            let cfg = config::Config::load(&config)?;
+            let store = gg_store::Store::connect(&cfg.database_url).await?;
+            store.migrate().await?;
+            tracing::info!("migrations applied");
+        }
+        Cmd::Admin { cmd: AdminCmd::CreateUser { config, username, email, password, admin } } => {
+            let cfg = config::Config::load(&config)?;
+            gg_server::slug::validate(&username.to_lowercase()).map_err(|e| anyhow::anyhow!(e.message))?;
+            let store = gg_store::Store::connect(&cfg.database_url).await?;
+            store.migrate().await?;
+            let user = store
+                .create_user(gg_store::NewUser {
+                    display_name: username.clone(),
+                    username,
+                    email,
+                    password_hash: Some(auth::hash_password(&password)),
+                    is_admin: admin,
+                })
+                .await?;
+            println!("created user {} (id {}, admin: {})", user.username, user.id, user.is_admin);
         }
     }
     Ok(())
