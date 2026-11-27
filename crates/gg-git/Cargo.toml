@@ -11,6 +11,10 @@ sha1 = "0.11"
 flate2 = "1"
 crc32fast = "1"
 thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
+async-trait = "0.1"
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -10,6 +10,43 @@ use gg_store::{NewUser, Role, Store, User};
 use sqlx::PgPool;
 use tempfile::TempDir;
 
+tokio::task_local! {
+    /// Backend for servers started inside [`with_mode`] (default: git binary).
+    pub static MODE: GitMode;
+}
+
+/// Runs `fut` with every `TestServer::start` using `mode`.
+pub async fn with_mode<F: std::future::Future>(mode: GitMode, fut: F) -> F::Output {
+    MODE.scope(mode, fut).await
+}
+
+pub fn backend(mode: GitMode) -> Arc<dyn gg_backend::GitBackend> {
+    match mode {
+        GitMode::GitBinary => Arc::new(gg_gitcli::GitCliBackend::new().unwrap()),
+        GitMode::Native => Arc::new(gg_git::NativeBackend),
+    }
+}
+
+/// Generates one test per backend from one body: `name::git_binary` and `name::native`.
+#[macro_export]
+macro_rules! both_backends {
+    (async fn $name:ident($pool:ident: PgPool) $body:block) => {
+        mod $name {
+            #[allow(unused_imports)]
+            use super::*;
+            async fn body($pool: PgPool) $body
+            #[sqlx::test(migrations = "../gg-store/migrations")]
+            async fn git_binary(pool: PgPool) {
+                with_mode(gg_server::config::GitMode::GitBinary, body(pool)).await
+            }
+            #[sqlx::test(migrations = "../gg-store/migrations")]
+            async fn native(pool: PgPool) {
+                with_mode(gg_server::config::GitMode::Native, body(pool)).await
+            }
+        }
+    };
+}
+
 pub const ALICE_PW: &str = "pw-alice-123";
 pub const BOB_PW: &str = "pw-bob-123";
 
@@ -37,7 +74,7 @@ impl TestServer {
             public_url: "http://placeholder".into(),
             data_dir: data.path().to_path_buf(),
             database_url: String::new(),
-            git_mode: GitMode::GitBinary,
+            git_mode: MODE.try_with(|m| *m).unwrap_or(GitMode::GitBinary),
             session_ttl_hours: 168,
             web_dir,
         };
@@ -45,12 +82,8 @@ impl TestServer {
         let addr = listener.local_addr().unwrap();
         let mut cfg = cfg;
         cfg.public_url = format!("http://{addr}");
-        let state = AppState::new(
-            store.clone(),
-            Arc::new(gg_gitcli::GitCliBackend::new().unwrap()),
-            cfg,
-        )
-        .unwrap();
+        let mode = cfg.git_mode;
+        let state = AppState::new(store.clone(), backend(mode), cfg).unwrap();
         let app = gg_server::router(state.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
@@ -75,6 +108,33 @@ impl TestServer {
             alice,
             bob,
         }
+    }
+
+    /// A second server over the same database and data directory, using `mode`.
+    /// Returns its host:port (for [`TestServer::url_at`]).
+    pub async fn twin(&self, mode: GitMode) -> String {
+        let mut cfg = (*self.state.config).clone();
+        cfg.git_mode = mode;
+        let state = AppState::new(self.store.clone(), backend(mode), cfg).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let app = gg_server::router(state);
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        host
+    }
+
+    pub fn url_at(&self, host: &str, user: &str, secret: &str, path: &str) -> String {
+        format!("http://{user}:{secret}@{host}/{path}")
+    }
+
+    pub fn repo_path(&self) -> std::path::PathBuf {
+        let mut entries: Vec<_> = std::fs::read_dir(self.data.path().join("repos"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        entries.remove(0)
     }
 
     pub async fn add_member(&self, user: &User, role: Role) {

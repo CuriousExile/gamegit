@@ -15,3 +15,99 @@ pub mod upload_pack;
 pub mod walk;
 
 pub use gg_backend::{GitError, ObjectId};
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use gg_backend::{BoxRead, GitBackend, RefEntry, Service};
+use tokio_util::io::SyncIoBridge;
+
+use crate::repo::Repository;
+
+/// The native git backend: no `git` binary involved.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NativeBackend;
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, GitError> + Send + 'static,
+) -> Result<T, GitError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| GitError::Process(format!("worker failed: {e}")))?
+}
+
+#[async_trait::async_trait]
+impl GitBackend for NativeBackend {
+    async fn init_bare(&self, repo: &Path, default_branch: &str) -> Result<(), GitError> {
+        let (repo, branch) = (repo.to_path_buf(), default_branch.to_string());
+        blocking(move || Repository::init_bare(&repo, &branch).map(|_| ())).await
+    }
+
+    async fn list_refs(&self, repo: &Path) -> Result<Vec<RefEntry>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || Repository::open(&repo)?.refs.list()).await
+    }
+
+    async fn advertise(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+    ) -> Result<Vec<u8>, GitError> {
+        let (repo, protocol) = (repo.to_path_buf(), protocol.map(str::to_string));
+        blocking(move || {
+            let r = Repository::open(&repo)?;
+            let mut out = Vec::new();
+            match svc {
+                Service::UploadPack => {
+                    upload_pack::advertise_upload(&r, protocol.as_deref(), &mut out)?
+                }
+                Service::ReceivePack => receive_pack::advertise_receive(&r, &mut out)?,
+            }
+            Ok(out)
+        })
+        .await
+    }
+
+    async fn serve(
+        &self,
+        repo: &Path,
+        svc: Service,
+        protocol: Option<&str>,
+        input: BoxRead,
+    ) -> Result<BoxRead, GitError> {
+        let path: PathBuf = repo.to_path_buf();
+        let protocol = protocol.map(str::to_string);
+        let r = blocking({
+            let path = path.clone();
+            move || Repository::open(&path)
+        })
+        .await?;
+        let (client, server) = tokio::io::duplex(64 << 10);
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let mut reader =
+                std::io::BufReader::new(SyncIoBridge::new_with_handle(input, handle.clone()));
+            let mut writer = std::io::BufWriter::with_capacity(
+                64 << 10,
+                SyncIoBridge::new_with_handle(server, handle),
+            );
+            let res = match svc {
+                Service::UploadPack => {
+                    upload_pack::serve_upload(&r, protocol.as_deref(), &mut reader, &mut writer)
+                }
+                Service::ReceivePack => {
+                    receive_pack::serve_receive(&r, &mut reader, &mut writer).map(|_| ())
+                }
+            };
+            let flushed = writer.flush();
+            match (res, flushed) {
+                (Err(e), _) => tracing::warn!("{} in {}: {e}", svc.name(), path.display()),
+                (Ok(()), Err(e)) => tracing::debug!("{}: client went away: {e}", svc.name()),
+                _ => {}
+            }
+            // Dropping the writer closes the pipe: the client sees the end of the response.
+        });
+        Ok(Box::pin(client))
+    }
+}
