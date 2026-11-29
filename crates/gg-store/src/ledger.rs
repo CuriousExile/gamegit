@@ -294,6 +294,21 @@ impl Store {
     }
 }
 
+/// The legs of a posted transaction.
+pub async fn txn_legs_in(conn: &mut PgConnection, txn_id: i64) -> Result<Vec<(Account, i64)>> {
+    let rows: Vec<(AccountKind, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT a.kind, a.owner_id, e.amount FROM ledger_entries e
+         JOIN accounts a ON a.id = e.account_id WHERE e.txn_id = $1 ORDER BY e.id",
+    )
+    .bind(txn_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(kind, owner, amount)| (Account { kind, owner }, amount))
+        .collect())
+}
+
 pub async fn balance_in(conn: &mut PgConnection, a: &Account) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT balance FROM accounts WHERE kind = $1 AND COALESCE(owner_id, 0) = $2",

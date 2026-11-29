@@ -68,6 +68,22 @@ impl TestServer {
     }
 
     pub async fn start_with_web(pool: PgPool, web_dir: Option<std::path::PathBuf>) -> TestServer {
+        Self::start_cfg(pool, web_dir, Default::default()).await
+    }
+
+    /// [`TestServer::start`] with custom economy constants.
+    pub async fn start_with_economy(
+        pool: PgPool,
+        economy: gg_server::config::EconomyConfig,
+    ) -> TestServer {
+        Self::start_cfg(pool, None, economy).await
+    }
+
+    pub async fn start_cfg(
+        pool: PgPool,
+        web_dir: Option<std::path::PathBuf>,
+        economy: gg_server::config::EconomyConfig,
+    ) -> TestServer {
         let data = tempfile::tempdir().unwrap();
         let store = Store::from_pool(pool);
         let cfg = Config {
@@ -78,7 +94,7 @@ impl TestServer {
             git_mode: MODE.try_with(|m| *m).unwrap_or(GitMode::GitBinary),
             session_ttl_hours: 168,
             web_dir,
-            economy: Default::default(),
+            economy,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -467,7 +467,7 @@ pub async fn update(
     match req.state.as_deref() {
         None => {}
         Some("closed") => {
-            st.store.close_issue(i.id, u.id).await?;
+            st.store.cancel_issue(i.id, u.id).await?;
         }
         Some("open") => {
             st.store.reopen_issue(i.id, u.id).await?;
@@ -808,4 +808,43 @@ pub async fn update_milestone(
     }
     st.store.update_milestone(&m).await?;
     Ok(Json(m))
+}
+
+#[derive(Deserialize)]
+pub struct BountyReq {
+    amount: i64,
+}
+
+/// Adds gold to a quest's bounty. Managers only (spec 7), from their budget (or the mint
+/// with `unlimited_gold`, R18).
+pub async fn fund(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, number)): Path<(String, String)>,
+    Json(req): Json<BountyReq>,
+) -> Result<Json<IssueDto>, ApiError> {
+    let c = ctx(&st, &u, &slug).await?;
+    let i = load(&st, &c, &number).await?;
+    if !is_manager(&st, &u).await? {
+        return Err(coded(
+            StatusCode::FORBIDDEN,
+            "not_a_manager",
+            "only managers can put gold on quests",
+        ));
+    }
+    if !(1..=gg_store::MAX_BOUNTY).contains(&req.amount) {
+        return Err(ApiError::bad_request(
+            "a bounty is between 1 and 1 000 000 000 000 gold",
+        ));
+    }
+    st.store
+        .fund_issue(i.id, u.id, req.amount, st.config.economy.unlimited_gold)
+        .await
+        .map_err(quest_error)?;
+    let i = st
+        .store
+        .issue_by_id(i.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(issue_dto(&st, &c, i, &u).await?))
 }

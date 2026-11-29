@@ -383,3 +383,224 @@ async fn reviewer_share_snapshot(pool: PgPool) {
     assert_eq!(old["reviewer_share_permille"], 100);
     assert_eq!(new["reviewer_share_permille"], 250);
 }
+
+mod bounty {
+    use super::*;
+    use gg_server::config::EconomyConfig;
+    use gg_store::Account;
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn manager_funds_quest(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        give_budget(&s, &s.alice, 1000).await;
+        let alice = login(&s, "alice").await;
+        new_issue(&alice, "Quest").await;
+        let (st, i) = fund(&alice, 1, 500).await;
+        assert_eq!(st, StatusCode::OK, "{i}");
+        assert_eq!(i["bounty"], 500);
+        assert_eq!(i["funders"][0]["user"]["username"], "alice");
+        assert_eq!(i["funders"][0]["amount"], 500);
+        assert_eq!(budget(&s, &s.alice).await, 500);
+        assert!(
+            i["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kind"] == "funded" && e["data"]["amount"] == 500)
+        );
+        let (_, list) = alice.get(ISSUES).await;
+        assert_eq!(list[0]["bounty"], 500);
+        for bad in [0, -5, 1_000_000_000_001] {
+            assert_eq!(
+                fund(&alice, 1, bad).await.0,
+                StatusCode::BAD_REQUEST,
+                "{bad}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn two_managers_fund_and_cancel_refunds_each(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        manages(&s, &c.mia, &c.dave).await;
+        // alice: 1 report, income 1000, cap 3000.
+        give_budget(&s, &s.alice, 3000).await;
+        give_budget(&s, &c.mia, 1000).await;
+        let alice = login(&s, "alice").await;
+        let mia = login(&s, "mia").await;
+        new_issue(&alice, "Quest").await;
+        assert_eq!(fund(&alice, 1, 300).await.0, StatusCode::OK);
+        assert_eq!(fund(&mia, 1, 200).await.0, StatusCode::OK);
+        // The allowance tops alice back up to her cap while the bounty is in escrow …
+        gg_server::game::allowance::run_once(&s.state, chrono::Utc::now())
+            .await
+            .unwrap();
+        assert_eq!(budget(&s, &s.alice).await, 3000);
+        // … and the refund ignores the cap.
+        let (st, i) = alice
+            .patch(&format!("{ISSUES}/1"), json!({"state": "closed"}))
+            .await;
+        assert_eq!(st, StatusCode::OK, "{i}");
+        assert_eq!(i["state"], "closed");
+        assert_eq!(i["bounty"], 0);
+        assert_eq!(budget(&s, &s.alice).await, 3300);
+        // mia: 1000 − 200, plus her own 1000 allowance from the run above, plus the 200 refund.
+        assert_eq!(budget(&s, &c.mia).await, 2000);
+        assert!(i["funders"].as_array().unwrap().is_empty());
+        let pid = s.store.project_by_slug("guild").await.unwrap().unwrap().id;
+        let id = s.store.issue_by_number(pid, 1).await.unwrap().unwrap().id;
+        assert_eq!(s.store.balance(&Account::escrow(id)).await.unwrap(), 0);
+        let audits: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE action = 'quest.cancel'")
+                .fetch_one(&s.store.pool)
+                .await
+                .unwrap();
+        assert_eq!(audits, 1);
+        // Reopening starts from zero; closing again refunds nothing twice.
+        let (_, i) = alice
+            .patch(&format!("{ISSUES}/1"), json!({"state": "open"}))
+            .await;
+        assert_eq!(i["bounty"], 0);
+        alice
+            .patch(&format!("{ISSUES}/1"), json!({"state": "closed"}))
+            .await;
+        assert_eq!(budget(&s, &s.alice).await, 3300);
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn non_manager_cannot_fund(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        give_budget(&s, &c.carol, 1000).await;
+        let carol = login(&s, "carol").await;
+        new_issue(&carol, "Quest").await;
+        let (st, e) = fund(&carol, 1, 10).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        assert_eq!(e["error"]["code"], "not_a_manager");
+        // A manager who is only a guest in the project cannot fund there either.
+        manages(&s, &c.gus, &c.dave).await;
+        give_budget(&s, &c.gus, 1000).await;
+        let gus = login(&s, "gus").await;
+        assert_eq!(fund(&gus, 1, 10).await.0, StatusCode::FORBIDDEN);
+        // Non-members get 404.
+        manages(&s, &s.bob, &c.carol).await;
+        let bob = login(&s, "bob").await;
+        assert_eq!(fund(&bob, 1, 10).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn overdraw_is_409(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        give_budget(&s, &s.alice, 100).await;
+        let alice = login(&s, "alice").await;
+        new_issue(&alice, "Quest").await;
+        let (st, e) = fund(&alice, 1, 101).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(e["error"]["code"], "insufficient_gold");
+        assert_eq!(budget(&s, &s.alice).await, 100);
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn closed_quest_cannot_be_funded(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        give_budget(&s, &s.alice, 100).await;
+        let alice = login(&s, "alice").await;
+        new_issue(&alice, "Quest").await;
+        alice
+            .patch(&format!("{ISSUES}/1"), json!({"state": "closed"}))
+            .await;
+        let (st, e) = fund(&alice, 1, 10).await;
+        assert_eq!(st, StatusCode::CONFLICT);
+        assert_eq!(e["error"]["code"], "closed");
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn unlimited_gold_funds_from_mint(pool: PgPool) {
+        let s = TestServer::start_with_economy(
+            pool,
+            EconomyConfig {
+                unlimited_gold: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        let alice = login(&s, "alice").await;
+        new_issue(&alice, "Quest").await;
+        assert_eq!(fund(&alice, 1, 5000).await.0, StatusCode::OK);
+        assert_eq!(budget(&s, &s.alice).await, 0);
+        assert_eq!(s.store.balance(&Account::mint()).await.unwrap(), -5000);
+        alice
+            .patch(&format!("{ISSUES}/1"), json!({"state": "closed"}))
+            .await;
+        assert_eq!(s.store.balance(&Account::mint()).await.unwrap(), 0);
+        assert_eq!(budget(&s, &s.alice).await, 0);
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    async fn concurrent_fund_and_cancel_leave_escrow_zero(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        give_budget(&s, &s.alice, 1000).await;
+        let alice = login(&s, "alice").await;
+        let issue = new_issue(&alice, "Quest").await;
+        let _ = issue;
+        let mut tasks = Vec::new();
+        for _ in 0..10 {
+            let a = Api {
+                c: alice.c.clone(),
+                base: alice.base.clone(),
+            };
+            tasks.push(tokio::spawn(async move { fund(&a, 1, 10).await.0 }));
+        }
+        let a = Api {
+            c: alice.c.clone(),
+            base: alice.base.clone(),
+        };
+        let cancel = tokio::spawn(async move {
+            a.patch(&format!("{ISSUES}/1"), json!({"state": "closed"}))
+                .await
+                .0
+        });
+        let mut funded = 0;
+        for t in tasks {
+            match t.await.unwrap() {
+                StatusCode::OK => funded += 1,
+                StatusCode::CONFLICT => {}
+                other => panic!("unexpected {other}"),
+            }
+        }
+        assert_eq!(cancel.await.unwrap(), StatusCode::OK);
+        let id = s
+            .store
+            .issue_by_number(
+                s.store.project_by_slug("guild").await.unwrap().unwrap().id,
+                1,
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        assert_eq!(s.store.balance(&Account::escrow(id)).await.unwrap(), 0);
+        assert_eq!(
+            budget(&s, &s.alice).await,
+            1000,
+            "{funded} fundings all refunded"
+        );
+        assert_eq!(fund(&alice, 1, 10).await.0, StatusCode::CONFLICT);
+    }
+
+    #[sqlx::test(migrations = "../gg-store/migrations")]
+    #[ignore = "written in Task 5, once merges pay out"]
+    async fn cancel_racing_merge_pays_or_refunds_once(_pool: PgPool) {}
+}
