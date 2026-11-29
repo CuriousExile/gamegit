@@ -493,8 +493,8 @@ pub(crate) mod tests {
                     .unwrap()
             }
         };
-        assert!(merge(fin.clone()).await);
-        assert!(!merge(fin).await);
+        assert!(merge(fin.clone()).await.merged);
+        assert!(!merge(fin).await.merged);
         let done = store.mr_by_number(r.id, 1).await.unwrap().unwrap();
         assert_eq!(done.state, MrState::Merged);
         assert_eq!(done.merge_method.as_deref(), Some("squash"));
@@ -545,6 +545,7 @@ pub(crate) mod tests {
                 })
                 .await
                 .unwrap()
+                .merged
         );
         assert!(store.final_score(m.id).await.unwrap().is_none());
     }
