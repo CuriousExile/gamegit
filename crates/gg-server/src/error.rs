@@ -67,6 +67,7 @@ impl From<gg_store::StoreError> for ApiError {
             gg_store::StoreError::Conflict(c) => {
                 ApiError::conflict(format!("already exists ({c})"))
             }
+            gg_store::StoreError::Invalid(m) => ApiError::bad_request(m),
             other => ApiError::internal(other),
         }
     }
