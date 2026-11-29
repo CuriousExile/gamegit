@@ -98,3 +98,46 @@ pub async fn open_mr(a: &Api, source: &str, description: &str) -> Value {
     assert_eq!(st, StatusCode::CREATED, "{v}");
     v
 }
+
+/// Puts `amount` gold into `user`'s budget (as an allowance from the mint).
+pub async fn give_budget(s: &TestServer, user: &User, amount: i64) {
+    s.store
+        .post_txn(&gg_store::NewTxn {
+            kind: gg_store::TxnKind::Allowance,
+            memo: "test budget".into(),
+            legs: vec![
+                (gg_store::Account::mint(), -amount),
+                (gg_store::Account::budget(user.id), amount),
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+}
+
+/// Makes `manager` the manager of `report`.
+pub async fn manages(s: &TestServer, manager: &User, report: &User) {
+    s.store
+        .set_manager(report.id, Some(manager.id), None)
+        .await
+        .unwrap();
+}
+
+pub async fn budget(s: &TestServer, u: &User) -> i64 {
+    s.store
+        .balance(&gg_store::Account::budget(u.id))
+        .await
+        .unwrap()
+}
+
+pub async fn wallet(s: &TestServer, u: &User) -> i64 {
+    s.store
+        .balance(&gg_store::Account::wallet(u.id))
+        .await
+        .unwrap()
+}
+
+pub async fn fund(a: &Api, n: i64, amount: i64) -> (StatusCode, Value) {
+    a.post(&format!("{ISSUES}/{n}/bounty"), json!({ "amount": amount }))
+        .await
+}

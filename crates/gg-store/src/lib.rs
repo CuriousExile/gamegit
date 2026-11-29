@@ -289,6 +289,7 @@ pub struct ProjectSettings {
 mod approvals;
 pub mod audit;
 mod bounties;
+pub use bounties::MAX_BOUNTY;
 mod comments;
 pub mod issues;
 pub mod ledger;

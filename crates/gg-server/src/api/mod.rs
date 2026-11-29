@@ -47,6 +47,10 @@ pub fn routes() -> Router<AppState> {
             post(issues::claim).delete(issues::unclaim),
         )
         .route(
+            "/projects/{slug}/issues/{number}/bounty",
+            post(issues::fund),
+        )
+        .route(
             "/projects/{slug}/issues/{number}/comments",
             get(issues::comments).post(issues::add_comment),
         )
