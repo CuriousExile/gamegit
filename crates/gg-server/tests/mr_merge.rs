@@ -300,7 +300,7 @@ async fn settings_permissions_and_validation(pool: PgPool) {
     let alice = Api::login(&s, "alice", ALICE_PW).await;
     let (st, set) = alice.get("/projects/guild/settings").await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(set, json!({"required_approvals": 1, "merge_methods": ["merge", "squash", "ff"]}));
+    assert_eq!(set, json!({"required_approvals": 1, "merge_methods": ["merge", "squash", "ff"], "reviewer_share_permille": 100}));
     for bad in [
         json!({"required_approvals": 11, "merge_methods": ["merge"]}),
         json!({"required_approvals": -1, "merge_methods": ["merge"]}),
@@ -318,6 +318,8 @@ async fn settings_permissions_and_validation(pool: PgPool) {
     assert_eq!(bob.put("/projects/guild/settings", ok.clone()).await.0, StatusCode::FORBIDDEN);
     s.add_member(&s.bob, Role::Maintainer).await;
     let (st, body) = bob.put("/projects/guild/settings", ok.clone()).await;
-    assert_eq!((st, body), (StatusCode::OK, ok));
+    let mut want = ok;
+    want["reviewer_share_permille"] = json!(100);
+    assert_eq!((st, body), (StatusCode::OK, want));
 }
 }
