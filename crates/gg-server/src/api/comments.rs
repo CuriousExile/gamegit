@@ -271,19 +271,28 @@ pub async fn create(
             _ => m.head_oid.clone(),
         };
         let context = match st.git.lookup_path(&ctx.dir, oid(&commit)?, path).await? {
-            Some(item) => {
-                let data = st.git.read_blob(&ctx.dir, item.oid).await?;
-                let text = String::from_utf8_lossy(&data);
-                let lines: Vec<&str> = text.lines().collect();
-                let end = (line as usize).min(lines.len());
-                // The commented range (capped), or the line and the two above it.
-                let from = match req.line_start {
-                    Some(s) => (s as usize).max(end.saturating_sub(MAX_CONTEXT - 1)),
-                    None => end.saturating_sub(2),
+            Some(item) => match crate::code::read_capped(
+                st.git.as_ref(),
+                &ctx.dir,
+                item.oid,
+                crate::textdiff::MAX_SIDE_BYTES as u64,
+            )
+            .await?
+            {
+                crate::code::Capped::TooLarge(_) => None,
+                crate::code::Capped::Data(data) => {
+                    let text = String::from_utf8_lossy(&data);
+                    let lines: Vec<&str> = text.lines().collect();
+                    let end = (line as usize).min(lines.len());
+                    // The commented range (capped), or the line and the two above it.
+                    let from = match req.line_start {
+                        Some(s) => (s as usize).max(end.saturating_sub(MAX_CONTEXT - 1)),
+                        None => end.saturating_sub(2),
+                    }
+                    .max(1);
+                    (from <= end).then(|| lines[from - 1..end].join("\n"))
                 }
-                .max(1);
-                (from <= end).then(|| lines[from - 1..end].join("\n"))
-            }
+            },
             None => None,
         };
         new.path = Some(path.to_string());
@@ -468,7 +477,16 @@ pub async fn apply(
         .lookup_path(&ctx.dir, head, path)
         .await?
         .ok_or_else(|| ApiError::conflict("the file no longer exists"))?;
-    let content = st.git.read_blob(&ctx.dir, item.oid).await?;
+    let crate::code::Capped::Data(content) = crate::code::read_capped(
+        st.git.as_ref(),
+        &ctx.dir,
+        item.oid,
+        crate::textdiff::MAX_SIDE_BYTES as u64,
+    )
+    .await?
+    else {
+        return Err(ApiError::conflict("the file is too large to edit here"));
+    };
     let start = c.line_start.unwrap_or(line) as usize;
     let new_content = apply_lines(&content, start, line as usize, &lines).ok_or_else(|| {
         coded(
@@ -517,11 +535,19 @@ pub async fn apply(
     Ok(Json(one_dto(&st, &ctx, &m, c).await?))
 }
 
+#[derive(Deserialize, Default)]
+pub struct ApproveReq {
+    /// The head the reviewer looked at; approving fails if the MR moved since (R5).
+    head_oid: Option<String>,
+}
+
 pub async fn approve(
     State(st): State<AppState>,
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
+    body: Option<Json<ApproveReq>>,
 ) -> Result<Json<MrDto>, ApiError> {
+    let req = body.map(|b| b.0).unwrap_or_default();
     let ctx = repo_ctx(&st, &u, &slug, &name, Role::Developer).await?;
     let m = load(&st, &ctx, &number).await?;
     if m.author_id == u.id {
@@ -535,6 +561,9 @@ pub async fn approve(
         return Err(ApiError::conflict(
             "only open merge requests can be approved",
         ));
+    }
+    if req.head_oid.as_deref().is_some_and(|h| h != m.head_oid) {
+        return Err(head_moved());
     }
     st.store.approve(m.id, u.id, &m.head_oid).await?;
     Ok(Json(dto(&st, &ctx, m, &u).await?))

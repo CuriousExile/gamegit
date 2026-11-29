@@ -233,6 +233,10 @@ pub async fn merge_now(
     message: Option<&str>,
     merger: &User,
 ) -> Result<(MergeRequest, MergeResult), ApiError> {
+    // The expensive copy-detection input is prepared before taking the lock.
+    if let Some(m) = st.store.mr_by_number(ctx.repo.id, number).await? {
+        super::scoring::warm(st, &ctx.dir, &m).await;
+    }
     let _guard = st.push_lock(ctx.repo.id).lock_owned().await;
     let mr = st
         .store

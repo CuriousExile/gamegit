@@ -442,7 +442,15 @@ pub async fn current_score(st: &AppState, m: &MergeRequest) -> Result<ScoreDto, 
                 .score_for(m.id, base, &m.head_oid, gg_score::SCORER_VERSION as i32)
                 .await?
             {
-                Some(r) => Ok(r.into()),
+                Some(r) => {
+                    // A job that died (restart, error) leaves its row pending: retry it.
+                    if r.status == "pending"
+                        && chrono::Utc::now() - r.created_at > chrono::Duration::minutes(2)
+                    {
+                        st.scoring.enqueue(m.id);
+                    }
+                    Ok(r.into())
+                }
                 None => {
                     st.scoring.enqueue(m.id);
                     Ok(none("pending"))

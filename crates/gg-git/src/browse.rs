@@ -156,10 +156,19 @@ pub fn list_files(repo: &Repository, tree: ObjectId) -> Result<Vec<FileEntry>, G
             if e.is_tree() {
                 rec(repo, e.oid, &path, depth + 1, out)?;
             } else {
+                let size = if e.is_gitlink() {
+                    0
+                } else {
+                    match repo.odb.kind_and_size(&e.oid)? {
+                        Some((_, size)) => size,
+                        None => return Err(bad(format!("missing blob {}", e.oid))),
+                    }
+                };
                 out.push(FileEntry {
                     path,
                     mode: e.mode,
                     oid: e.oid,
+                    size,
                 });
             }
         }

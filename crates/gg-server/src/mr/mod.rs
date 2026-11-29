@@ -32,9 +32,16 @@ pub enum Blocker {
     NotOpen,
     SourceMissing,
     TargetMissing,
-    Approvals { have: usize, need: usize },
+    Approvals {
+        have: usize,
+        need: usize,
+    },
     Conflicts,
-    MethodUnavailable { method: String },
+    /// The branches share no history (e.g. the target was rewritten).
+    NoMergeBase,
+    MethodUnavailable {
+        method: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -355,9 +362,14 @@ pub async fn mergeability(
     if mr.state == MrState::Open
         && let (Some(_), Some(t)) = (source, target)
     {
-        conflict_paths = conflicts(st, ctx, t, oid(&mr.head_oid)?).await?;
-        if !conflict_paths.is_empty() {
-            blockers.push(Blocker::Conflicts);
+        let head = oid(&mr.head_oid)?;
+        if st.git.merge_base(&ctx.dir, t, head).await?.is_none() {
+            blockers.push(Blocker::NoMergeBase);
+        } else {
+            conflict_paths = conflicts(st, ctx, t, head).await?;
+            if !conflict_paths.is_empty() {
+                blockers.push(Blocker::Conflicts);
+            }
         }
     }
     Ok(Mergeability {

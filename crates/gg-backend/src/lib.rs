@@ -151,6 +151,8 @@ pub struct FileEntry {
     pub path: String,
     pub mode: u32,
     pub oid: ObjectId,
+    /// Blob size in bytes (0 for submodules).
+    pub size: u64,
 }
 
 /// The (already peeled) object id for a 40-hex string, if it is well formed.
@@ -331,6 +333,10 @@ pub trait GitBackend: Send + Sync {
     ) -> Result<Vec<TreeChange>, GitError>;
     /// Contents of a blob.
     async fn read_blob(&self, repo: &Path, oid: ObjectId) -> Result<Vec<u8>, GitError>;
+    /// Contents of several blobs, in order (one batch where the backend can).
+    async fn read_blobs(&self, repo: &Path, oids: &[ObjectId]) -> Result<Vec<Vec<u8>>, GitError>;
+    /// Size of a blob in bytes, without reading its contents.
+    async fn blob_size(&self, repo: &Path, oid: ObjectId) -> Result<u64, GitError>;
     /// Three-way merge of two commits over their merge base.
     async fn merge_commits(
         &self,

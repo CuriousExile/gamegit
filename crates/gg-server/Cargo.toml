@@ -41,6 +41,7 @@ rust-embed = "8"
 mime_guess = "2"
 
 [dev-dependencies]
+async-trait = "0.1"
 gg-backend = { path = "../gg-backend" }
 tempfile.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }

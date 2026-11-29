@@ -3,7 +3,7 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, FixedOffset, TimeZone};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::CurrentUser,
-    code::{RepoCtx, parse_oid, repo_ctx, resolve_rev, validate_path},
+    code::{Capped, RepoCtx, parse_oid, read_capped, repo_ctx, resolve_rev, validate_path},
     error::ApiError,
     state::AppState,
     textdiff::{DiffSet, diff_commits, is_binary},
@@ -21,6 +21,8 @@ use crate::{
 
 /// Larger files are not returned as text by `blob`.
 pub const MAX_BLOB_TEXT: usize = 1 << 20;
+/// Larger files are not served by `raw` (clone instead).
+pub const MAX_RAW: u64 = 64 << 20;
 const PAGE: usize = 50;
 pub const MAX_COMPARE_COMMITS: usize = 250;
 
@@ -189,17 +191,28 @@ pub async fn blob(
 ) -> Result<Json<BlobDto>, ApiError> {
     let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
     let (_, item) = locate(&st, &ctx, &q, EntryKind::Blob).await?;
-    let data = st.git.read_blob(&ctx.dir, item.oid).await?;
-    let binary = is_binary(&data);
-    let too_large = !binary && data.len() > MAX_BLOB_TEXT;
-    Ok(Json(BlobDto {
-        path: q.path,
-        oid: item.oid.to_string(),
-        size: data.len(),
-        binary,
-        too_large,
-        text: (!binary && !too_large).then(|| String::from_utf8_lossy(&data).into_owned()),
-    }))
+    let dto = match read_capped(st.git.as_ref(), &ctx.dir, item.oid, MAX_BLOB_TEXT as u64).await? {
+        Capped::TooLarge(size) => BlobDto {
+            path: q.path,
+            oid: item.oid.to_string(),
+            size: size as usize,
+            binary: false,
+            too_large: true,
+            text: None,
+        },
+        Capped::Data(data) => {
+            let binary = is_binary(&data);
+            BlobDto {
+                path: q.path,
+                oid: item.oid.to_string(),
+                size: data.len(),
+                binary,
+                too_large: false,
+                text: (!binary).then(|| String::from_utf8_lossy(&data).into_owned()),
+            }
+        }
+    };
+    Ok(Json(dto))
 }
 
 /// The file's bytes. Never rendered by the browser as a document on this origin.
@@ -211,7 +224,17 @@ pub async fn raw(
 ) -> Result<Response, ApiError> {
     let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
     let (_, item) = locate(&st, &ctx, &q, EntryKind::Blob).await?;
-    let data = st.git.read_blob(&ctx.dir, item.oid).await?;
+    let data = match read_capped(st.git.as_ref(), &ctx.dir, item.oid, MAX_RAW).await? {
+        Capped::Data(d) => d,
+        Capped::TooLarge(_) => {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                "this file is too large to download here; clone the repository instead",
+            ));
+        }
+    };
+    let binary = is_binary(&data);
     let file = q.path.rsplit('/').next().unwrap_or("file");
     let safe: String = file
         .chars()
@@ -223,9 +246,9 @@ pub async fn raw(
             }
         })
         .collect();
-    let mut res = data.clone().into_response();
+    let mut res = data.into_response();
     let h = res.headers_mut();
-    if is_binary(&data) {
+    if binary {
         h.insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/octet-stream"),
