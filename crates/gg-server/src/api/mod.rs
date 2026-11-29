@@ -1,6 +1,7 @@
 //! JSON REST API under `/api/v1`.
 
 mod admin;
+pub mod code;
 mod projects;
 mod repos;
 mod session;
@@ -30,6 +31,19 @@ pub fn routes() -> Router<AppState> {
             get(repos::list).post(repos::create),
         )
         .route("/projects/{slug}/repos/{name}", get(repos::show))
+        .route(
+            "/projects/{slug}/repos/{name}/branches",
+            get(code::branches),
+        )
+        .route("/projects/{slug}/repos/{name}/tree", get(code::tree))
+        .route("/projects/{slug}/repos/{name}/blob", get(code::blob))
+        .route("/projects/{slug}/repos/{name}/raw", get(code::raw))
+        .route("/projects/{slug}/repos/{name}/commits", get(code::commits))
+        .route(
+            "/projects/{slug}/repos/{name}/commits/{oid}",
+            get(code::commit),
+        )
+        .route("/projects/{slug}/repos/{name}/compare", get(code::compare))
         .route("/admin/users", post(admin::create_user))
         .fallback(|| async { ApiError::not_found() });
     Router::new().nest("/api/v1", v1)

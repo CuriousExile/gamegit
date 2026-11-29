@@ -12,6 +12,7 @@ name = "gamegit"
 path = "src/main.rs"
 
 [dependencies]
+similar = "3"
 anyhow.workspace = true
 serde.workspace = true
 toml.workspace = true
