@@ -14,6 +14,9 @@ pub enum StoreError {
     Conflict(String),
     #[error("database: {0}")]
     Db(sqlx::Error),
+    /// The request violates a rule the database layer enforces (400-class).
+    #[error("invalid: {0}")]
+    Invalid(String),
     #[error("migration: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
@@ -143,10 +146,145 @@ pub struct TokenInfo {
     pub last_used_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type, serde::Serialize, serde::Deserialize)]
+#[sqlx(type_name = "text", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum MrState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl MrState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MrState::Open => "open",
+            MrState::Closed => "closed",
+            MrState::Merged => "merged",
+        }
+    }
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MergeRequest {
+    pub id: i64,
+    pub repo_id: i64,
+    pub number: i64,
+    pub title: String,
+    pub description: String,
+    pub author_id: i64,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub head_oid: String,
+    pub base_oid: Option<String>,
+    pub state: MrState,
+    pub merge_method: Option<String>,
+    pub merged_by: Option<i64>,
+    pub merged_at: Option<DateTime<Utc>>,
+    pub merge_commit_oid: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub closed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NewComment {
+    pub mr_id: i64,
+    pub author_id: i64,
+    pub parent_id: Option<i64>,
+    pub body: String,
+    pub path: Option<String>,
+    pub side: Option<String>,
+    pub line: Option<i32>,
+    pub line_start: Option<i32>,
+    pub commit_oid: Option<String>,
+    pub context: Option<String>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Comment {
+    pub id: i64,
+    pub mr_id: i64,
+    pub author_id: i64,
+    pub parent_id: Option<i64>,
+    pub body: String,
+    pub path: Option<String>,
+    pub side: Option<String>,
+    pub line: Option<i32>,
+    pub line_start: Option<i32>,
+    pub commit_oid: Option<String>,
+    pub context: Option<String>,
+    pub resolved: bool,
+    pub suggestion_applied_oid: Option<String>,
+    pub created_at: DateTime<Utc>,
+    pub edited_at: Option<DateTime<Utc>>,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Approval {
+    pub mr_id: i64,
+    pub user_id: i64,
+    pub head_oid: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ScoreRow {
+    pub id: i64,
+    pub mr_id: i64,
+    pub base_oid: String,
+    pub head_oid: String,
+    pub scorer_version: i32,
+    /// `pending`, `ready`, `failed` or `too_large`.
+    pub status: String,
+    pub report: Option<serde_json::Value>,
+    pub total_milli: Option<i64>,
+    pub is_final: bool,
+    pub error: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+/// The immutable score written when a merge request merges.
+#[derive(Debug, Clone)]
+pub struct FinalScore {
+    pub base_oid: String,
+    pub head_oid: String,
+    pub scorer_version: i32,
+    pub report: serde_json::Value,
+    pub total_milli: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    Added,
+    Removed,
+}
+
+impl ShapeKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ShapeKind::Added => "added",
+            ShapeKind::Removed => "removed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct ProjectSettings {
+    pub required_approvals: i32,
+    pub merge_methods: Vec<String>,
+}
+
+mod approvals;
+mod comments;
+mod merge_requests;
 mod projects;
 mod ref_log;
 mod repos;
+mod scores;
 mod sessions;
+mod settings;
 mod tokens;
 mod users;
 
