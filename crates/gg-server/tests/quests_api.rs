@@ -600,7 +600,62 @@ mod bounty {
         assert_eq!(fund(&alice, 1, 10).await.0, StatusCode::CONFLICT);
     }
 
+    /// One MR closes 20 funded quests; the merge races cancels of all of them. Each quest
+    /// ends either paid (and not refunded) or refunded (and not paid).
     #[sqlx::test(migrations = "../gg-store/migrations")]
-    #[ignore = "written in Task 5, once merges pay out"]
-    async fn cancel_racing_merge_pays_or_refunds_once(_pool: PgPool) {}
+    async fn cancel_racing_merge_pays_or_refunds_once(pool: PgPool) {
+        let s = TestServer::start(pool).await;
+        let c = cast(&s).await;
+        manages(&s, &s.alice, &c.carol).await;
+        give_budget(&s, &s.alice, 20_000).await;
+        let alice = login(&s, "alice").await;
+        for n in 1..=20 {
+            new_issue(&alice, &format!("Quest {n}")).await;
+            assert_eq!(fund(&alice, n, 100).await.0, StatusCode::OK);
+        }
+        let _w = push_branch(&s, "feature").await;
+        let carol = login(&s, "carol").await;
+        let refs: Vec<String> = (1..=20).map(|n| format!("#{n}")).collect();
+        open_mr(&carol, "feature", &format!("Closes {}", refs.join(", "))).await;
+        alice
+            .put(
+                "/projects/guild/settings",
+                json!({"required_approvals": 0, "merge_methods": ["merge"]}),
+            )
+            .await;
+        let mut cancels = Vec::new();
+        for n in (1..=20).rev() {
+            let a = Api {
+                c: alice.c.clone(),
+                base: alice.base.clone(),
+            };
+            cancels.push(tokio::spawn(async move {
+                a.patch(&format!("{ISSUES}/{n}"), json!({"state": "closed"}))
+                    .await
+                    .0
+            }));
+        }
+        let (st, res) = merge(&carol, 1).await;
+        assert_eq!(st, StatusCode::OK, "{res}");
+        for t in cancels {
+            assert_eq!(t.await.unwrap(), StatusCode::OK);
+        }
+        let paid = res["payouts"].as_array().unwrap().len() as i64;
+        assert_eq!(wallet(&s, &c.carol).await, paid * 100);
+        assert_eq!(budget(&s, &s.alice).await, 20_000 - paid * 2_000 / 20);
+        let pid = s.store.project_by_slug("guild").await.unwrap().unwrap().id;
+        for n in 1..=20 {
+            let i = s.store.issue_by_number(pid, n).await.unwrap().unwrap();
+            assert_eq!(i.bounty, 0, "#{n}");
+            let kinds: Vec<String> = sqlx::query_scalar(
+                "SELECT kind FROM ledger_txns WHERE issue_id = $1 AND kind IN ('payout','refund')",
+            )
+            .bind(i.id)
+            .fetch_all(&s.store.pool)
+            .await
+            .unwrap();
+            assert_eq!(kinds.len(), 1, "#{n}: {kinds:?}");
+        }
+        assert_ledger_consistent(&s).await;
+    }
 }

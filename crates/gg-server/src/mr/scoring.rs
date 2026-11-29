@@ -705,18 +705,19 @@ mod tests {
             };
             let shape = if age == 20 { [1u8; 16] } else { [2u8; 16] };
             store
-                .merge_mr_tx(
-                    m.id,
-                    Some(u.id),
-                    "merge",
-                    None,
-                    Some(fin),
-                    &[(key.into(), 5000)],
-                    &[
+                .merge_mr_tx(gg_store::MergeRecord {
+                    mr_id: m.id,
+                    merged_by: Some(u.id),
+                    method: "merge",
+                    merge_commit_oid: None,
+                    score: Some(fin),
+                    history: &[(key.into(), 5000)],
+                    shapes: &[
                         (shape, ShapeKind::Added),
                         ([age as u8; 16], ShapeKind::Removed),
                     ],
-                )
+                    rewards: None,
+                })
                 .await
                 .unwrap();
             for table in ["score_history SET merged_at", "shape_events SET at"] {

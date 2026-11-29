@@ -294,6 +294,7 @@ mod comments;
 pub mod issues;
 pub mod ledger;
 mod merge_requests;
+pub use merge_requests::{MergeRecord, MergeSettlement, Payout, Rewards};
 mod org;
 mod projects;
 mod ref_log;
@@ -303,6 +304,7 @@ mod sessions;
 mod settings;
 mod tokens;
 mod users;
+pub mod xp;
 
 #[cfg(test)]
 pub(crate) mod testutil {
