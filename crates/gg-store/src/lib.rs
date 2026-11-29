@@ -248,6 +248,8 @@ pub struct ScoreRow {
 /// The immutable score written when a merge request merges.
 #[derive(Debug, Clone)]
 pub struct FinalScore {
+    /// `ready`, or `too_large` for changes too big to score (total 0).
+    pub status: String,
     pub base_oid: String,
     pub head_oid: String,
     pub scorer_version: i32,

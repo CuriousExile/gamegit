@@ -7,6 +7,7 @@ pub mod mrs;
 mod projects;
 mod repos;
 mod session;
+mod settings;
 mod tokens;
 
 use axum::{
@@ -85,6 +86,14 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/projects/{slug}/repos/{name}/mrs/{number}/approve",
             post(comments::approve).delete(comments::unapprove),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/merge",
+            post(mrs::merge),
+        )
+        .route(
+            "/projects/{slug}/settings",
+            get(settings::show).put(settings::update),
         )
         .route("/admin/users", post(admin::create_user))
         .fallback(|| async { ApiError::not_found() });
