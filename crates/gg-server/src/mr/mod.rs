@@ -182,17 +182,18 @@ async fn refresh(
     if base == Some(head) {
         let merged = st
             .store
-            .merge_mr_tx(
-                mr.id,
-                actor,
-                "push",
-                Some(&target.to_string()),
-                None,
-                &[],
-                &[],
-            )
+            .merge_mr_tx(gg_store::MergeRecord {
+                mr_id: mr.id,
+                merged_by: actor,
+                method: "push",
+                merge_commit_oid: Some(&target.to_string()),
+                score: None,
+                history: &[],
+                shapes: &[],
+                rewards: None,
+            })
             .await?;
-        if merged {
+        if merged.merged {
             tracing::info!(mr = mr.id, "merge request merged outside gamegit: no score");
         }
         return Ok(());
@@ -318,12 +319,20 @@ pub async fn conflicts(
     Ok(paths)
 }
 
-/// Approvals that count: given at the current head (R5), not by the author.
-pub fn valid_approvals(mr: &MergeRequest, approvals: &[gg_store::Approval]) -> usize {
-    approvals
+/// Users whose approvals count: given at the current head (R5), not by the author; sorted.
+pub fn valid_approvers(mr: &MergeRequest, approvals: &[gg_store::Approval]) -> Vec<i64> {
+    let mut out: Vec<i64> = approvals
         .iter()
         .filter(|a| a.head_oid == mr.head_oid && a.user_id != mr.author_id)
-        .count()
+        .map(|a| a.user_id)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub fn valid_approvals(mr: &MergeRequest, approvals: &[gg_store::Approval]) -> usize {
+    valid_approvers(mr, approvals).len()
 }
 
 /// Everything that stands between this merge request and a merge with `method`.

@@ -4,6 +4,47 @@ use chrono::{DateTime, Utc};
 
 use crate::{FinalScore, MergeRequest, MrState, Result, ShapeKind, Store};
 
+/// Everything a merge writes (see [`Store::merge_mr_tx`]).
+pub struct MergeRecord<'a> {
+    pub mr_id: i64,
+    pub merged_by: Option<i64>,
+    pub method: &'a str,
+    pub merge_commit_oid: Option<&'a str>,
+    pub score: Option<FinalScore>,
+    pub history: &'a [(String, i64)],
+    pub shapes: &'a [([u8; 16], ShapeKind)],
+    /// `None` for merges made outside Gamegit (R3).
+    pub rewards: Option<Rewards>,
+}
+
+/// Who is rewarded for a merge made through Gamegit.
+#[derive(Debug, Clone, Default)]
+pub struct Rewards {
+    /// Users with a valid approval at merge time, excluding the author (sorted).
+    pub reviewers: Vec<i64>,
+    /// `false` for merge requests that revert earlier ones (R6).
+    pub award_xp: bool,
+    /// Merge requests this merge reverts (R4).
+    pub reverts: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MergeSettlement {
+    pub merged: bool,
+    /// `(user, xp milli)` granted.
+    pub xp: Vec<(i64, i64)>,
+    pub payouts: Vec<Payout>,
+    /// Merge requests reversed by this merge.
+    pub reversed: Vec<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Payout {
+    pub issue_number: i64,
+    /// `(user, gold)`, developer first.
+    pub legs: Vec<(i64, i64)>,
+}
+
 const COLS: &str = "id, repo_id, number, title, description, author_id, source_branch, \
     target_branch, head_oid, base_oid, state, merge_method, merged_by, merged_at, \
     merge_commit_oid, created_at, updated_at, closed_at";
@@ -154,35 +195,29 @@ impl Store {
         Ok(())
     }
 
-    /// Marks an open merge request merged and, in the same transaction, stores its final
-    /// score, score history and shape events. `false` (nothing written) if it was not open.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn merge_mr_tx(
-        &self,
-        mr_id: i64,
-        merged_by: Option<i64>,
-        method: &str,
-        merge_commit_oid: Option<&str>,
-        score: Option<FinalScore>,
-        history: &[(String, i64)],
-        shapes: &[([u8; 16], ShapeKind)],
-    ) -> Result<bool> {
+    /// Settles a merge in one transaction (spec 6, R2-R7): marks the open merge request
+    /// merged; stores its final score, score history and shape events; and, for merges made
+    /// through Gamegit (`rewards` set), pays the quests it resolves and grants XP.
+    /// `merged: false` (nothing written) if it was not open.
+    pub async fn merge_mr_tx(&self, rec: MergeRecord<'_>) -> Result<MergeSettlement> {
         let mut tx = self.pool.begin().await?;
         let row: Option<(i64, i64, DateTime<Utc>)> = sqlx::query_as(
             "UPDATE merge_requests SET state = 'merged', merge_method = $3, merged_by = $2,
                 merged_at = now(), merge_commit_oid = $4, updated_at = now()
              WHERE id = $1 AND state = 'open' RETURNING repo_id, author_id, merged_at",
         )
-        .bind(mr_id)
-        .bind(merged_by)
-        .bind(method)
-        .bind(merge_commit_oid)
+        .bind(rec.mr_id)
+        .bind(rec.merged_by)
+        .bind(rec.method)
+        .bind(rec.merge_commit_oid)
         .fetch_optional(&mut *tx)
         .await?;
         let Some((repo_id, author_id, at)) = row else {
-            return Ok(false);
+            return Ok(MergeSettlement::default());
         };
-        if let Some(s) = score {
+        let mr_id = rec.mr_id;
+        let total = rec.score.as_ref().map(|s| s.total_milli);
+        if let Some(s) = rec.score {
             sqlx::query(
                 "INSERT INTO mr_scores (mr_id, base_oid, head_oid, scorer_version, status, report,
                     total_milli, is_final) VALUES ($1,$2,$3,$4,$7,$5,$6,true)",
@@ -196,7 +231,7 @@ impl Store {
             .bind(&s.status)
             .execute(&mut *tx)
             .await?;
-            for (key, raw) in history {
+            for (key, raw) in rec.history {
                 sqlx::query(
                     "INSERT INTO score_history (repo_id, author_id, mr_id, group_key, raw_milli, merged_at)
                      VALUES ($1,$2,$3,$4,$5,$6)",
@@ -210,7 +245,7 @@ impl Store {
                 .execute(&mut *tx)
                 .await?;
             }
-            for (shape, kind) in shapes {
+            for (shape, kind) in rec.shapes {
                 sqlx::query(
                     "INSERT INTO shape_events (repo_id, mr_id, shape, kind, at) VALUES ($1,$2,$3,$4,$5)",
                 )
@@ -223,8 +258,33 @@ impl Store {
                 .await?;
             }
         }
+        let mut out = MergeSettlement {
+            merged: true,
+            ..Default::default()
+        };
+        if let Some(r) = rec.rewards {
+            debug_assert!(r.reverts.is_empty(), "reversals arrive with task 6");
+            // Lock order (R10): issues first, then accounts.
+            out.payouts =
+                crate::bounties::pay_quests_in(&mut tx, mr_id, author_id, &r.reviewers).await?;
+            if r.award_xp
+                && let Some(total) = total.filter(|t| *t > 0)
+            {
+                let mut grants = vec![(author_id, "author", total)];
+                for &rv in &r.reviewers {
+                    grants.push((rv, "review", total / 10));
+                }
+                for (user, kind, amount) in grants {
+                    if amount > 0 {
+                        crate::xp::grant_xp_in(&mut tx, user, repo_id, mr_id, kind, amount, at)
+                            .await?;
+                        out.xp.push((user, amount));
+                    }
+                }
+            }
+        }
         tx.commit().await?;
-        Ok(true)
+        Ok(out)
     }
 
     /// Raw milli-points per group key the author earned in this repository since `since`.
@@ -419,15 +479,16 @@ pub(crate) mod tests {
             let (store, history, shapes) = (store.clone(), history.clone(), shapes.clone());
             async move {
                 store
-                    .merge_mr_tx(
-                        m.id,
-                        Some(u.id),
-                        "squash",
-                        Some("ee"),
-                        Some(fin),
-                        &history,
-                        &shapes,
-                    )
+                    .merge_mr_tx(crate::MergeRecord {
+                        mr_id: m.id,
+                        merged_by: Some(u.id),
+                        method: "squash",
+                        merge_commit_oid: Some("ee"),
+                        score: Some(fin),
+                        history: &history,
+                        shapes: &shapes,
+                        rewards: None,
+                    })
                     .await
                     .unwrap()
             }
@@ -472,7 +533,16 @@ pub(crate) mod tests {
         let m = mr(&store, &r, &u, "f").await;
         assert!(
             store
-                .merge_mr_tx(m.id, Some(u.id), "push", None, None, &[], &[])
+                .merge_mr_tx(crate::MergeRecord {
+                    mr_id: m.id,
+                    merged_by: Some(u.id),
+                    method: "push",
+                    merge_commit_oid: None,
+                    score: None,
+                    history: &[],
+                    shapes: &[],
+                    rewards: None,
+                })
                 .await
                 .unwrap()
         );
@@ -487,12 +557,12 @@ pub(crate) mod tests {
         for (src, who) in [("a", &u), ("b", &u), ("c", &bob)] {
             let m = mr(&store, &r, who, src).await;
             store
-                .merge_mr_tx(
-                    m.id,
-                    Some(who.id),
-                    "merge",
-                    Some("ee"),
-                    Some(FinalScore {
+                .merge_mr_tx(crate::MergeRecord {
+                    mr_id: m.id,
+                    merged_by: Some(who.id),
+                    method: "merge",
+                    merge_commit_oid: Some("ee"),
+                    score: Some(FinalScore {
                         status: "ready".into(),
                         base_oid: "bb".into(),
                         head_oid: "aa".into(),
@@ -500,12 +570,13 @@ pub(crate) mod tests {
                         report: serde_json::json!({}),
                         total_milli: 0,
                     }),
-                    &[("k".into(), 1000), ("j".into(), 10)],
-                    &[
+                    history: &[("k".into(), 1000), ("j".into(), 10)],
+                    shapes: &[
                         ([1u8; 16], ShapeKind::Added),
                         ([2u8; 16], ShapeKind::Removed),
                     ],
-                )
+                    rewards: None,
+                })
                 .await
                 .unwrap();
         }

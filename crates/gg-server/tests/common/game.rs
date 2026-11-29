@@ -141,3 +141,81 @@ pub async fn fund(a: &Api, n: i64, amount: i64) -> (StatusCode, Value) {
     a.post(&format!("{ISSUES}/{n}/bounty"), json!({ "amount": amount }))
         .await
 }
+
+/// The usual quest scenario: alice manages carol and funds quest #1 with `bounty`; alice
+/// pushes `main` and `feature` (adds a function); carol opens MR !1 "Closes #1". Returns the
+/// work tree guard and the work dir.
+pub async fn quest_scenario(s: &TestServer, bounty: i64) -> (Cast, tempfile::TempDir) {
+    let c = cast(s).await;
+    manages(s, &s.alice, &c.carol).await;
+    give_budget(s, &s.alice, 10_000).await;
+    let alice = login(s, "alice").await;
+    new_issue(&alice, "Slay the dragon").await;
+    if bounty > 0 {
+        assert_eq!(fund(&alice, 1, bounty).await.0, StatusCode::OK);
+    }
+    let w = push_branch(s, "feature").await;
+    let carol = login(s, "carol").await;
+    open_mr(&carol, "feature", "Closes #1").await;
+    (c, w)
+}
+
+pub async fn approve(a: &Api, n: i64) {
+    let (_, mr) = a.get(&format!("{MRS}/{n}")).await;
+    let (st, v) = a
+        .post(
+            &format!("{MRS}/{n}/approve"),
+            json!({"head_oid": mr["head_oid"]}),
+        )
+        .await;
+    assert!(st.is_success(), "{v}");
+}
+
+pub async fn merge(a: &Api, n: i64) -> (StatusCode, Value) {
+    a.post(&format!("{MRS}/{n}/merge"), json!({"method": "merge"}))
+        .await
+}
+
+/// The final score's total of MR `n` in castle.
+pub async fn final_total(s: &TestServer, n: i64) -> i64 {
+    sqlx::query_scalar(
+        "SELECT sc.total_milli FROM mr_scores sc JOIN merge_requests m ON m.id = sc.mr_id
+         WHERE m.number = $1 AND sc.is_final",
+    )
+    .bind(n)
+    .fetch_one(&s.store.pool)
+    .await
+    .unwrap()
+}
+
+/// Net XP (milli) of `u`.
+pub async fn xp(s: &TestServer, u: &User) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COALESCE(sum(amount_milli), 0)::BIGINT FROM xp_entries WHERE user_id = $1",
+    )
+    .bind(u.id)
+    .fetch_one(&s.store.pool)
+    .await
+    .unwrap()
+}
+
+pub async fn issue(a: &Api, n: i64) -> Value {
+    a.get(&format!("{ISSUES}/{n}")).await.1
+}
+
+/// Every balance equals its entries and all balances sum to zero.
+pub async fn assert_ledger_consistent(s: &TestServer) {
+    let bad: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM accounts a WHERE a.balance <>
+            COALESCE((SELECT sum(amount) FROM ledger_entries e WHERE e.account_id = a.id), 0)",
+    )
+    .fetch_one(&s.store.pool)
+    .await
+    .unwrap();
+    assert_eq!(bad, 0, "balances match entries");
+    let total: i64 = sqlx::query_scalar("SELECT COALESCE(sum(balance), 0)::BIGINT FROM accounts")
+        .fetch_one(&s.store.pool)
+        .await
+        .unwrap();
+    assert_eq!(total, 0, "ledger sums to zero");
+}

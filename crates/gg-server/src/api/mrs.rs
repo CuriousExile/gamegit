@@ -97,8 +97,93 @@ pub struct MrDto {
     approvals: Vec<ApprovalDto>,
     /// Quests this merge request closes (R1) and whether merging resolves them (R2).
     quests: Vec<QuestRef>,
+    /// What the merge granted (merged merge requests only).
+    rewards: Option<RewardsDto>,
     /// What the viewer may do here.
     can: Abilities,
+}
+
+#[derive(Serialize, Default)]
+pub struct RewardsDto {
+    xp: Vec<XpGrant>,
+    payouts: Vec<PayoutDto>,
+}
+
+#[derive(Serialize)]
+pub struct XpGrant {
+    user: Option<UserRef>,
+    xp_milli: i64,
+}
+
+#[derive(Serialize)]
+pub struct PayoutDto {
+    issue_number: i64,
+    legs: Vec<GoldLeg>,
+}
+
+#[derive(Serialize)]
+pub struct GoldLeg {
+    user: Option<UserRef>,
+    gold: i64,
+}
+
+async fn xp_dto(
+    st: &AppState,
+    xp: &[(i64, i64)],
+    users: &mut Users,
+) -> Result<Vec<XpGrant>, ApiError> {
+    let mut out = Vec::new();
+    for &(u, x) in xp {
+        out.push(XpGrant {
+            user: users.get(st, u).await?,
+            xp_milli: x,
+        });
+    }
+    Ok(out)
+}
+
+async fn payouts_dto(
+    st: &AppState,
+    payouts: &[gg_store::Payout],
+    users: &mut Users,
+) -> Result<Vec<PayoutDto>, ApiError> {
+    let mut out = Vec::new();
+    for p in payouts {
+        let mut legs = Vec::new();
+        for &(u, g) in &p.legs {
+            legs.push(GoldLeg {
+                user: users.get(st, u).await?,
+                gold: g,
+            });
+        }
+        out.push(PayoutDto {
+            issue_number: p.issue_number,
+            legs,
+        });
+    }
+    Ok(out)
+}
+
+async fn rewards_dto(
+    st: &AppState,
+    mr: &MergeRequest,
+    users: &mut Users,
+) -> Result<RewardsDto, ApiError> {
+    let xp = st.store.xp_for_mr(mr.id).await?;
+    let mut payouts: Vec<gg_store::Payout> = Vec::new();
+    for (n, u, g) in st.store.payouts_for_mr(mr.id).await? {
+        match payouts.last_mut() {
+            Some(p) if p.issue_number == n => p.legs.push((u, g)),
+            _ => payouts.push(gg_store::Payout {
+                issue_number: n,
+                legs: vec![(u, g)],
+            }),
+        }
+    }
+    Ok(RewardsDto {
+        xp: xp_dto(st, &xp, users).await?,
+        payouts: payouts_dto(st, &payouts, users).await?,
+    })
 }
 
 #[derive(Serialize)]
@@ -174,9 +259,15 @@ pub async fn dto(
             reason,
         });
     }
+    let rewards = if mr.state == MrState::Merged {
+        Some(rewards_dto(st, &mr, &mut users).await?)
+    } else {
+        None
+    };
     let open = mr.state == MrState::Open;
     Ok(MrDto {
         quests,
+        rewards,
         can: Abilities {
             edit: may_edit(viewer, ctx, &mr),
             approve: open && ctx.role >= Role::Developer && mr.author_id != viewer.id,
@@ -514,6 +605,9 @@ pub struct MergeResp {
     #[serde(flatten)]
     mr: MrDto,
     final_points: i64,
+    /// What this merge granted, as settled.
+    xp: Vec<XpGrant>,
+    payouts: Vec<PayoutDto>,
 }
 
 pub async fn merge(
@@ -534,7 +628,10 @@ pub async fn merge(
         &u,
     )
     .await?;
+    let mut users = Users::default();
     Ok(Json(MergeResp {
+        xp: xp_dto(&st, &res.settlement.xp, &mut users).await?,
+        payouts: payouts_dto(&st, &res.settlement.payouts, &mut users).await?,
         mr: dto(&st, &ctx, m, &u).await?,
         final_points: res.total_milli.saturating_add(500) / 1000,
     }))

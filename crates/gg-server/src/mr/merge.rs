@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 use gg_backend::{MergeOutcome, ObjectId, RefUpdate};
-use gg_store::{FinalScore, MergeRequest, MrState, User};
+use gg_store::{FinalScore, MergeRequest, MergeSettlement, MrState, Rewards, User};
 use serde_json::json;
 
 use super::scoring::{ScoreSkip, Scored, score_now, shape_delta};
@@ -38,6 +38,7 @@ impl Method {
 pub struct MergeResult {
     pub commit: ObjectId,
     pub total_milli: i64,
+    pub settlement: MergeSettlement,
 }
 
 fn conflict(code: &'static str, msg: impl Into<String>) -> ApiError {
@@ -70,6 +71,8 @@ pub async fn execute(
     }
     let head = oid(&mr.head_oid)?;
     let target = expected_target;
+    // Reviewers are those who approved exactly this head (R5), read before anything moves.
+    let reviewers = crate::game::rewards::reviewers(st, mr).await?;
     let base = st
         .git
         .merge_base(&ctx.dir, target, head)
@@ -192,35 +195,44 @@ pub async fn execute(
         total_milli: total,
     };
     let shapes = shape_delta(&changes);
-    match st
+    let settlement = match st
         .store
-        .merge_mr_tx(
-            mr.id,
-            Some(merger.id),
-            method.as_str(),
-            Some(&new.to_string()),
-            Some(fin),
-            &history,
-            &shapes,
-        )
+        .merge_mr_tx(gg_store::MergeRecord {
+            mr_id: mr.id,
+            merged_by: Some(merger.id),
+            method: method.as_str(),
+            merge_commit_oid: Some(&new.to_string()),
+            score: Some(fin),
+            history: &history,
+            shapes: &shapes,
+            rewards: Some(Rewards {
+                reviewers,
+                award_xp: true,
+                reverts: Vec::new(),
+            }),
+        })
         .await
     {
-        Ok(true) => {}
+        Ok(s) if s.merged => s,
         // R9: the ref moved but the merge was not recorded; a later push or reconcile marks
         // the MR merged by push, and its score is lost.
-        Ok(false) => tracing::error!(
-            mr = mr.id,
-            "merge applied to git but the MR was no longer open"
-        ),
+        Ok(s) => {
+            tracing::error!(
+                mr = mr.id,
+                "merge applied to git but the MR was no longer open"
+            );
+            s
+        }
         Err(e) => {
             tracing::error!(mr = mr.id, "merge applied to git but not recorded: {e}");
             return Err(e.into());
         }
-    }
+    };
     super::on_push(st, ctx, &updates, merger).await;
     Ok(MergeResult {
         commit: new,
         total_milli: total,
+        settlement,
     })
 }
 
