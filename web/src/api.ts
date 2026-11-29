@@ -115,8 +115,122 @@ export interface Compare {
   diff: DiffSet;
 }
 
+export interface UserRef {
+  id: number;
+  username: string;
+  display_name: string;
+}
+export type MrState = 'open' | 'closed' | 'merged';
+export type MergeMethod = 'merge' | 'squash' | 'ff';
+export type Blocker =
+  | { kind: 'not_open' }
+  | { kind: 'source_missing' }
+  | { kind: 'target_missing' }
+  | { kind: 'approvals'; have: number; need: number }
+  | { kind: 'conflicts' }
+  | { kind: 'method_unavailable'; method: string };
+export interface Mergeability {
+  can_merge: boolean;
+  blockers: Blocker[];
+  conflicts: string[];
+}
+export interface Approval {
+  user: UserRef | null;
+  head_oid: string;
+  stale: boolean;
+  created_at: string;
+}
+export interface MrSummary {
+  number: number;
+  title: string;
+  author: UserRef | null;
+  source_branch: string;
+  target_branch: string;
+  state: MrState;
+  merge_method: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface Mr extends MrSummary {
+  description: string;
+  head_oid: string;
+  base_oid: string | null;
+  merged_by: UserRef | null;
+  merged_at: string | null;
+  merge_commit_oid: string | null;
+  source_missing: boolean;
+  mergeability: Mergeability;
+  approvals: Approval[];
+  can: { edit: boolean; approve: boolean; merge: boolean; comment: boolean };
+}
+export type ScoreKind = 'added' | 'behaviour_change' | 'refactor' | 'moved' | 'duplicate' | 'removed' | 'fallback' | 'ignored' | 'curve' | 'reach';
+export interface ScoreReason {
+  line: number | null;
+  text: string;
+  points_milli: number;
+}
+export interface ScoreItem {
+  path: string;
+  unit: string | null;
+  kind: ScoreKind;
+  points_milli: number;
+  reasons: ScoreReason[];
+}
+export interface ScoreReport {
+  scorer_version: number;
+  total_milli: number;
+  items: ScoreItem[];
+}
+export interface Score {
+  status: 'pending' | 'ready' | 'failed' | 'too_large' | 'none';
+  scorer_version: number | null;
+  base_oid: string | null;
+  head_oid: string | null;
+  is_final: boolean;
+  total_milli?: number;
+  points?: number;
+  report?: ScoreReport;
+  error?: string;
+}
+export type Side = 'old' | 'new';
+export interface Comment {
+  id: number;
+  author: UserRef | null;
+  body: string;
+  parent_id: number | null;
+  path: string | null;
+  side: Side | null;
+  line: number | null;
+  line_start: number | null;
+  commit_oid: string | null;
+  context: string | null;
+  outdated: boolean;
+  resolved: boolean;
+  suggestion: { lines: string[]; applied_oid: string | null } | null;
+  created_at: string;
+  edited_at: string | null;
+  deleted: boolean;
+}
+export interface NewComment {
+  body: string;
+  parent_id?: number;
+  path?: string;
+  side?: Side;
+  line?: number;
+  line_start?: number;
+}
+export interface ProjectSettings {
+  required_approvals: number;
+  merge_methods: MergeMethod[];
+}
+
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: { blockers?: Blocker[]; conflicts?: string[] },
+  ) {
     super(message);
   }
 }
@@ -132,7 +246,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? 'error', data?.error?.message ?? res.statusText);
+  if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? 'error', data?.error?.message ?? res.statusText, data?.error?.details);
   return data as T;
 }
 
@@ -164,9 +278,33 @@ export const api = {
     call<{ commits: CommitDto[]; next_page?: number }>('GET', `${repoPath(slug, name)}/commits${qs({ rev, path, page: page || undefined })}`),
   commit: (slug: string, name: string, oid: string) => call<CommitDetail>('GET', `${repoPath(slug, name)}/commits/${enc(oid)}`),
   compare: (slug: string, name: string, base: string, head: string) => call<Compare>('GET', `${repoPath(slug, name)}/compare${qs({ base, head })}`),
+  mrs: (slug: string, name: string, state = 'open', page = 0) => call<MrSummary[]>('GET', `${repoPath(slug, name)}/mrs${qs({ state, page: page || undefined })}`),
+  mr: (slug: string, name: string, n: number) => call<Mr>('GET', `${repoPath(slug, name)}/mrs/${n}`),
+  createMr: (slug: string, name: string, body: { title: string; description: string; source_branch: string; target_branch: string }) =>
+    call<Mr>('POST', `${repoPath(slug, name)}/mrs`, body),
+  updateMr: (slug: string, name: string, n: number, body: { title?: string; description?: string; state?: 'open' | 'closed' }) =>
+    call<Mr>('PATCH', `${repoPath(slug, name)}/mrs/${n}`, body),
+  mrDiff: (slug: string, name: string, n: number) => call<DiffSet>('GET', `${repoPath(slug, name)}/mrs/${n}/diff`),
+  mrCommits: (slug: string, name: string, n: number) => call<CommitDto[]>('GET', `${repoPath(slug, name)}/mrs/${n}/commits`),
+  mrScore: (slug: string, name: string, n: number) => call<Score>('GET', `${repoPath(slug, name)}/mrs/${n}/score`),
+  comments: (slug: string, name: string, n: number) => call<Comment[]>('GET', `${repoPath(slug, name)}/mrs/${n}/comments`),
+  addComment: (slug: string, name: string, n: number, c: NewComment) => call<Comment>('POST', `${repoPath(slug, name)}/mrs/${n}/comments`, c),
+  editComment: (slug: string, name: string, n: number, id: number, body: string) => call<Comment>('PATCH', `${repoPath(slug, name)}/mrs/${n}/comments/${id}`, { body }),
+  deleteComment: (slug: string, name: string, n: number, id: number) => call<void>('DELETE', `${repoPath(slug, name)}/mrs/${n}/comments/${id}`),
+  resolve: (slug: string, name: string, n: number, id: number, resolved: boolean) =>
+    call<Comment>('POST', `${repoPath(slug, name)}/mrs/${n}/comments/${id}/resolve`, { resolved }),
+  applySuggestion: (slug: string, name: string, n: number, id: number, head_oid: string) =>
+    call<Comment>('POST', `${repoPath(slug, name)}/mrs/${n}/comments/${id}/apply`, { head_oid }),
+  approve: (slug: string, name: string, n: number) => call<Mr>('POST', `${repoPath(slug, name)}/mrs/${n}/approve`, {}),
+  unapprove: (slug: string, name: string, n: number) => call<Mr>('DELETE', `${repoPath(slug, name)}/mrs/${n}/approve`),
+  merge: (slug: string, name: string, n: number, method: MergeMethod, message?: string) =>
+    call<Mr & { final_points: number }>('POST', `${repoPath(slug, name)}/mrs/${n}/merge`, { method, message }),
+  settings: (slug: string) => call<ProjectSettings>('GET', `/projects/${enc(slug)}/settings`),
+  putSettings: (slug: string, s: ProjectSettings) => call<ProjectSettings>('PUT', `/projects/${enc(slug)}/settings`, s),
   tokens: () => call<Token[]>('GET', '/tokens'),
   createToken: (name: string) => call<{ id: number; name: string; token: string }>('POST', '/tokens', { name }),
   deleteToken: (id: number) => call<void>('DELETE', `/tokens/${id}`),
 };
 
 export const canManage = (r: Role) => r === 'owner' || r === 'maintainer';
+export const canDevelop = (r: Role) => canManage(r) || r === 'developer';
