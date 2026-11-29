@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
 pub use chrono;
+pub use issues::{Issue, IssueComment, IssueEvent, IssueFilter, IssueState, Label, Milestone};
 pub use ledger::{Account, AccountKind, LedgerLine, NewTxn, TxnKind};
 pub use sqlx::PgPool as Pool;
 
@@ -281,11 +282,15 @@ impl ShapeKind {
 pub struct ProjectSettings {
     pub required_approvals: i32,
     pub merge_methods: Vec<String>,
+    /// Reviewers' share of quest bounties, in permille (copied onto each new quest).
+    pub reviewer_share_permille: i32,
 }
 
 mod approvals;
 pub mod audit;
+mod bounties;
 mod comments;
+pub mod issues;
 pub mod ledger;
 mod merge_requests;
 mod org;

@@ -149,6 +149,7 @@ pub async fn create(
             )),
             other => other.into(),
         })?;
+    crate::game::refresh_mr_links(st, ctx.project.id, &mr).await?;
     st.scoring.enqueue(mr.id);
     Ok(mr)
 }

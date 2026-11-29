@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+pub mod game;
 use std::{path::Path, sync::Arc};
 
 use gg_server::{

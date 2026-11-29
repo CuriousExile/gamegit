@@ -16,6 +16,9 @@ pub const METHODS: [&str; 3] = ["merge", "squash", "ff"];
 pub struct SettingsDto {
     required_approvals: i32,
     merge_methods: Vec<String>,
+    /// Omitted in a request: keep the current value.
+    #[serde(default)]
+    reviewer_share_permille: Option<i32>,
 }
 
 impl From<ProjectSettings> for SettingsDto {
@@ -23,6 +26,7 @@ impl From<ProjectSettings> for SettingsDto {
         SettingsDto {
             required_approvals: s.required_approvals,
             merge_methods: s.merge_methods,
+            reviewer_share_permille: Some(s.reviewer_share_permille),
         }
     }
 }
@@ -66,9 +70,24 @@ pub async fn update(
         .filter(|m| seen.iter().any(|s| s == *m))
         .map(|m| m.to_string())
         .collect();
+    let share = match req.reviewer_share_permille {
+        Some(v) if !(0..=1000).contains(&v) => {
+            return Err(ApiError::bad_request(
+                "reviewer share must be 0-1000 permille",
+            ));
+        }
+        Some(v) => v,
+        None => {
+            st.store
+                .project_settings(p.id)
+                .await?
+                .reviewer_share_permille
+        }
+    };
     let s = ProjectSettings {
         required_approvals: req.required_approvals,
         merge_methods,
+        reviewer_share_permille: share,
     };
     st.store.set_project_settings(p.id, &s).await?;
     Ok(Json(s.into()))
