@@ -75,6 +75,11 @@ impl From<gg_store::StoreError> for ApiError {
                 ApiError::conflict(format!("already exists ({c})"))
             }
             gg_store::StoreError::Invalid(m) => ApiError::bad_request(m),
+            gg_store::StoreError::InsufficientFunds { .. } => ApiError::new(
+                StatusCode::CONFLICT,
+                "insufficient_gold",
+                "not enough gold",
+            ),
             other => ApiError::internal(other),
         }
     }
