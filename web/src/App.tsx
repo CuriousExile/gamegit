@@ -6,7 +6,11 @@ import { ART_PX, generate, sprite, toDataUrl } from './forge';
 import { LoginPage } from './pages/Login';
 import { ProjectPage } from './pages/Project';
 import { ProjectsPage } from './pages/Projects';
+import { CommitPage } from './pages/Commit';
+import { CommitsPage } from './pages/Commits';
+import { ComparePage } from './pages/Compare';
 import { RepoPage } from './pages/Repo';
+import { RepoCodePage } from './pages/RepoCode';
 import { TokensPage } from './pages/Tokens';
 import { Button } from './ui/Button';
 import { Plaque } from './ui/Plaque';
@@ -75,6 +79,11 @@ function Shell() {
           <Route path="/" element={<ProjectsPage />} />
           <Route path="/p/:slug" element={<ProjectPage />} />
           <Route path="/p/:slug/r/:name" element={<RepoPage />} />
+          <Route path="/p/:slug/r/:name/tree" element={<RepoCodePage mode="tree" />} />
+          <Route path="/p/:slug/r/:name/blob" element={<RepoCodePage mode="blob" />} />
+          <Route path="/p/:slug/r/:name/commits" element={<CommitsPage />} />
+          <Route path="/p/:slug/r/:name/commit/:oid" element={<CommitPage />} />
+          <Route path="/p/:slug/r/:name/compare" element={<ComparePage />} />
           <Route path="/tokens" element={<TokensPage />} />
           <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
         </Routes>

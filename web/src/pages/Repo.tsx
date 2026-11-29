@@ -1,18 +1,20 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { api } from '../api';
 import { copyText, selectContents } from '../clipboard';
 import { Button } from '../ui/Button';
 import { Frame } from '../ui/Frame';
-import { Ribbon } from '../ui/Ribbon';
 import { Tooltip } from '../ui/Tooltip';
+import { RepoHeader, useRevSwitch } from './RepoHeader';
+import { TreeListing } from './RepoCode';
 
 export function RepoPage() {
   const { slug = '', name = '' } = useParams();
   const q = useQuery({ queryKey: ['repo', slug, name], queryFn: () => api.repo(slug, name) });
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'manual'>('idle');
   const cloneRef = useRef<HTMLPreElement>(null);
+  const switchRev = useRevSwitch(slug, name, 'tree', {});
   if (q.error) return <p className="on-stone" role="alert">Repository not found.</p>;
   const r = q.data;
   const copy = async () => {
@@ -27,10 +29,7 @@ export function RepoPage() {
   };
   return (
     <div className="repo-page">
-      <div className="crumbs on-stone">
-        <Link to={`/p/${slug}`}>{slug}</Link> / <strong>{name}</strong>
-      </div>
-      <Ribbon seedKey={`repo-ribbon:${slug}/${name}`} color="blue" className="repo-ribbon">{name}</Ribbon>
+      <RepoHeader slug={slug} name={name} tab="code" onRev={switchRev} />
       <Frame kind="iron" seedKey={`code:${slug}/${name}`} className="code-frame">
         <div className="code-head">
           <span>Clone</span>
@@ -42,12 +41,9 @@ export function RepoPage() {
         </div>
         <pre className="code" ref={cloneRef}>git clone {r?.clone_url ?? '…'}</pre>
       </Frame>
-      <Frame kind="iron" seedKey={`refs:${slug}/${name}`} className="code-frame">
-        <div className="code-head">
-          <span>Branches &amp; tags</span>
-        </div>
-        <div className="code refs">
-          {r?.refs.length === 0 && (
+      {r && r.refs.length === 0 && (
+        <Frame kind="iron" seedKey={`refs:${slug}/${name}`} className="code-frame">
+          <div className="code refs">
             <div className="muted">
               Empty repository. Push your first commit:
               <br />
@@ -55,16 +51,10 @@ export function RepoPage() {
               <br />
               git push -u origin {r.default_branch}
             </div>
-          )}
-          {r?.refs.map((ref) => (
-            <div key={ref.name} className="ref-row">
-              <span className="ref-name">{ref.name.replace(/^refs\/(heads|tags)\//, '')}</span>
-              <span className="ref-kind">{ref.name.startsWith('refs/tags/') ? 'tag' : 'branch'}</span>
-              <span className="ref-oid">{ref.oid.slice(0, 12)}</span>
-            </div>
-          ))}
-        </div>
-      </Frame>
+          </div>
+        </Frame>
+      )}
+      {r && r.refs.length > 0 && <TreeListing slug={slug} name={name} path="" />}
     </div>
   );
 }
