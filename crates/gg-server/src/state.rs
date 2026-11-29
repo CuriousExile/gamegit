@@ -23,14 +23,16 @@ impl AppState {
     /// Creates `<data_dir>/repos` if needed.
     pub fn new(store: Store, git: Arc<dyn GitBackend>, config: Config) -> anyhow::Result<AppState> {
         std::fs::create_dir_all(config.data_dir.join("repos"))?;
-        Ok(AppState {
+        let st = AppState {
             store,
             git,
             config: Arc::new(config),
             push_locks: Default::default(),
             scoring: Default::default(),
             mr_caches: Default::default(),
-        })
+        };
+        crate::mr::scoring::ScoringWorker::start(&st);
+        Ok(st)
     }
 
     pub fn push_lock(&self, repo_id: i64) -> Arc<tokio::sync::Mutex<()>> {
