@@ -1,0 +1,376 @@
+//! Merge request endpoints.
+
+use std::collections::HashMap;
+
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+    http::StatusCode,
+};
+use chrono::{DateTime, Utc};
+use gg_store::{MergeRequest, MrState, Role, User};
+use serde::{Deserialize, Serialize};
+
+use super::code::{CommitDto, MAX_COMPARE_COMMITS};
+use crate::{
+    auth::CurrentUser,
+    code::{RepoCtx, repo_ctx},
+    error::ApiError,
+    mr::{self, Mergeability, oid},
+    state::AppState,
+    textdiff::{DiffSet, diff_commits},
+};
+
+const PAGE: i64 = 50;
+
+#[derive(Serialize, Clone)]
+pub struct UserRef {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+}
+
+impl From<&User> for UserRef {
+    fn from(u: &User) -> Self {
+        UserRef {
+            id: u.id,
+            username: u.username.clone(),
+            display_name: u.display_name.clone(),
+        }
+    }
+}
+
+/// Looks users up once per request.
+#[derive(Default)]
+pub struct Users(HashMap<i64, Option<UserRef>>);
+
+impl Users {
+    pub async fn get(&mut self, st: &AppState, id: i64) -> Result<Option<UserRef>, ApiError> {
+        if let std::collections::hash_map::Entry::Vacant(e) = self.0.entry(id) {
+            let u = st.store.user_by_id(id).await?;
+            e.insert(u.as_ref().map(UserRef::from));
+        }
+        Ok(self.0[&id].clone())
+    }
+}
+
+#[derive(Serialize)]
+pub struct ApprovalDto {
+    user: Option<UserRef>,
+    head_oid: String,
+    stale: bool,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct MrSummary {
+    number: i64,
+    title: String,
+    author: Option<UserRef>,
+    source_branch: String,
+    target_branch: String,
+    state: MrState,
+    merge_method: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct MrDto {
+    number: i64,
+    title: String,
+    description: String,
+    author: Option<UserRef>,
+    source_branch: String,
+    target_branch: String,
+    head_oid: String,
+    base_oid: Option<String>,
+    state: MrState,
+    merge_method: Option<String>,
+    merged_by: Option<UserRef>,
+    merged_at: Option<DateTime<Utc>>,
+    merge_commit_oid: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    source_missing: bool,
+    mergeability: Mergeability,
+    approvals: Vec<ApprovalDto>,
+    /// What the viewer may do here.
+    can: Abilities,
+}
+
+#[derive(Serialize)]
+pub struct Abilities {
+    edit: bool,
+    approve: bool,
+    merge: bool,
+    comment: bool,
+}
+
+pub fn parse_number(n: &str) -> Result<i64, ApiError> {
+    n.parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| ApiError::bad_request("merge request numbers are positive integers"))
+}
+
+/// The merge request `number` of the repository in `ctx` (404 otherwise).
+pub async fn load(st: &AppState, ctx: &RepoCtx, number: &str) -> Result<MergeRequest, ApiError> {
+    st.store
+        .mr_by_number(ctx.repo.id, parse_number(number)?)
+        .await?
+        .ok_or_else(ApiError::not_found)
+}
+
+pub fn may_edit(user: &User, ctx: &RepoCtx, mr: &MergeRequest) -> bool {
+    (mr.author_id == user.id && ctx.role >= Role::Developer) || ctx.role >= Role::Maintainer
+}
+
+pub async fn dto(
+    st: &AppState,
+    ctx: &RepoCtx,
+    mr: MergeRequest,
+    viewer: &User,
+) -> Result<MrDto, ApiError> {
+    let settings = st.store.project_settings(ctx.project.id).await?;
+    let mergeability = mr::mergeability(st, ctx, &mr, &settings, None).await?;
+    let source_missing = mergeability.blockers.contains(&mr::Blocker::SourceMissing);
+    let mut users = Users::default();
+    let mut approvals = Vec::new();
+    for a in st.store.approvals(mr.id).await? {
+        approvals.push(ApprovalDto {
+            user: users.get(st, a.user_id).await?,
+            stale: a.head_oid != mr.head_oid,
+            head_oid: a.head_oid,
+            created_at: a.created_at,
+        });
+    }
+    let open = mr.state == MrState::Open;
+    Ok(MrDto {
+        can: Abilities {
+            edit: may_edit(viewer, ctx, &mr),
+            approve: open && ctx.role >= Role::Developer && mr.author_id != viewer.id,
+            merge: open && ctx.role >= Role::Developer,
+            comment: ctx.role >= Role::Reporter,
+        },
+        author: users.get(st, mr.author_id).await?,
+        merged_by: match mr.merged_by {
+            Some(id) => users.get(st, id).await?,
+            None => None,
+        },
+        number: mr.number,
+        title: mr.title,
+        description: mr.description,
+        source_branch: mr.source_branch,
+        target_branch: mr.target_branch,
+        head_oid: mr.head_oid,
+        base_oid: mr.base_oid,
+        state: mr.state,
+        merge_method: mr.merge_method,
+        merged_at: mr.merged_at,
+        merge_commit_oid: mr.merge_commit_oid,
+        created_at: mr.created_at,
+        updated_at: mr.updated_at,
+        source_missing,
+        mergeability,
+        approvals,
+    })
+}
+
+#[derive(Deserialize)]
+pub struct ListQ {
+    state: Option<String>,
+    #[serde(default)]
+    page: i64,
+}
+
+pub async fn list(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name)): Path<(String, String)>,
+    Query(q): Query<ListQ>,
+) -> Result<Json<Vec<MrSummary>>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    mr::reconcile(&st, &ctx).await?;
+    let state = match q.state.as_deref().unwrap_or("open") {
+        "open" => Some(MrState::Open),
+        "closed" => Some(MrState::Closed),
+        "merged" => Some(MrState::Merged),
+        "all" => None,
+        other => return Err(ApiError::bad_request(format!("unknown state {other:?}"))),
+    };
+    let rows = st
+        .store
+        .list_mrs(ctx.repo.id, state, PAGE, q.page.max(0).saturating_mul(PAGE))
+        .await?;
+    let mut users = Users::default();
+    let mut out = Vec::with_capacity(rows.len());
+    for m in rows {
+        out.push(MrSummary {
+            author: users.get(&st, m.author_id).await?,
+            number: m.number,
+            title: m.title,
+            source_branch: m.source_branch,
+            target_branch: m.target_branch,
+            state: m.state,
+            merge_method: m.merge_method,
+            created_at: m.created_at,
+            updated_at: m.updated_at,
+        });
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct CreateReq {
+    title: String,
+    #[serde(default)]
+    description: String,
+    source_branch: String,
+    target_branch: String,
+}
+
+pub async fn create(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name)): Path<(String, String)>,
+    Json(req): Json<CreateReq>,
+) -> Result<(StatusCode, Json<MrDto>), ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Developer).await?;
+    let m = mr::create(
+        &st,
+        &ctx,
+        &u,
+        &req.title,
+        &req.description,
+        &req.source_branch,
+        &req.target_branch,
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(dto(&st, &ctx, m, &u).await?)))
+}
+
+pub async fn show(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+) -> Result<Json<MrDto>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    mr::reconcile(&st, &ctx).await?;
+    let m = load(&st, &ctx, &number).await?;
+    Ok(Json(dto(&st, &ctx, m, &u).await?))
+}
+
+#[derive(Deserialize)]
+pub struct PatchReq {
+    title: Option<String>,
+    description: Option<String>,
+    state: Option<String>,
+}
+
+pub async fn update(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+    Json(req): Json<PatchReq>,
+) -> Result<Json<MrDto>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let m = load(&st, &ctx, &number).await?;
+    if !may_edit(&u, &ctx, &m) {
+        return Err(ApiError::forbidden(
+            "only the author or a maintainer can change this merge request",
+        ));
+    }
+    if req.title.is_some() || req.description.is_some() {
+        let title = req.title.as_deref().unwrap_or(&m.title);
+        let description = req.description.as_deref().unwrap_or(&m.description);
+        mr::validate_text(title, description)?;
+        st.store
+            .update_mr_text(m.id, title.trim(), description)
+            .await?;
+    }
+    match req.state.as_deref() {
+        None => {}
+        Some("closed") => {
+            if !st
+                .store
+                .set_mr_state(m.id, MrState::Open, MrState::Closed)
+                .await?
+                && m.state != MrState::Closed
+            {
+                return Err(ApiError::conflict("only open merge requests can be closed"));
+            }
+        }
+        Some("open") if m.state == MrState::Closed => {
+            if mr::branch_tip(&st, &ctx, &m.source_branch).await?.is_none()
+                || mr::branch_tip(&st, &ctx, &m.target_branch).await?.is_none()
+            {
+                return Err(ApiError::conflict("both branches must exist to reopen"));
+            }
+            match st
+                .store
+                .set_mr_state(m.id, MrState::Closed, MrState::Open)
+                .await
+            {
+                Ok(_) => {}
+                Err(gg_store::StoreError::Conflict(_)) => {
+                    return Err(ApiError::conflict(
+                        "another open merge request exists for these branches",
+                    ));
+                }
+                Err(e) => return Err(e.into()),
+            }
+            let _guard = st.push_lock(ctx.repo.id).lock_owned().await;
+            if let Some(fresh) = st.store.mr_by_id(m.id).await? {
+                mr::refresh_one(&st, &ctx, &fresh).await?;
+            }
+        }
+        Some("open") if m.state == MrState::Open => {}
+        Some(other) => return Err(ApiError::bad_request(format!("cannot set state {other:?}"))),
+    }
+    let m = st
+        .store
+        .mr_by_id(m.id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    Ok(Json(dto(&st, &ctx, m, &u).await?))
+}
+
+/// `base..head` of the merge request.
+pub async fn mr_diff(st: &AppState, ctx: &RepoCtx, m: &MergeRequest) -> Result<DiffSet, ApiError> {
+    let head = oid(&m.head_oid)?;
+    let base = m.base_oid.as_deref().map(oid).transpose()?;
+    Ok(diff_commits(st.git.as_ref(), &ctx.dir, base, head).await?)
+}
+
+pub async fn diff(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+) -> Result<Json<DiffSet>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let m = load(&st, &ctx, &number).await?;
+    Ok(Json(mr_diff(&st, &ctx, &m).await?))
+}
+
+pub async fn commits(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+) -> Result<Json<Vec<CommitDto>>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let m = load(&st, &ctx, &number).await?;
+    let base = m.base_oid.as_deref().map(oid).transpose()?;
+    let log = st
+        .git
+        .log(
+            &ctx.dir,
+            oid(&m.head_oid)?,
+            base,
+            None,
+            0,
+            MAX_COMPARE_COMMITS,
+        )
+        .await?;
+    Ok(Json(log.into_iter().map(CommitDto::from).collect()))
+}

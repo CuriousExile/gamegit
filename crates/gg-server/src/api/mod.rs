@@ -2,6 +2,7 @@
 
 mod admin;
 pub mod code;
+pub mod mrs;
 mod projects;
 mod repos;
 mod session;
@@ -44,6 +45,22 @@ pub fn routes() -> Router<AppState> {
             get(code::commit),
         )
         .route("/projects/{slug}/repos/{name}/compare", get(code::compare))
+        .route(
+            "/projects/{slug}/repos/{name}/mrs",
+            get(mrs::list).post(mrs::create),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}",
+            get(mrs::show).patch(mrs::update),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/diff",
+            get(mrs::diff),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/commits",
+            get(mrs::commits),
+        )
         .route("/admin/users", post(admin::create_user))
         .fallback(|| async { ApiError::not_found() });
     Router::new().nest("/api/v1", v1)

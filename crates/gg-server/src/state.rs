@@ -15,6 +15,8 @@ pub struct AppState {
     /// One lock per repository: pushes are serialized so ref changes are attributed exactly.
     pub push_locks:
         Arc<std::sync::Mutex<std::collections::HashMap<i64, Arc<tokio::sync::Mutex<()>>>>>,
+    pub scoring: Arc<crate::mr::scoring::ScoringWorker>,
+    pub mr_caches: Arc<crate::mr::MrCaches>,
 }
 
 impl AppState {
@@ -26,6 +28,8 @@ impl AppState {
             git,
             config: Arc::new(config),
             push_locks: Default::default(),
+            scoring: Default::default(),
+            mr_caches: Default::default(),
         })
     }
 

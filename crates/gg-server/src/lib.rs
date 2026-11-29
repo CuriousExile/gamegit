@@ -6,6 +6,7 @@ pub mod code;
 pub mod config;
 pub mod error;
 pub mod git_http;
+pub mod mr;
 pub mod score_cli;
 pub mod slug;
 pub mod state;
