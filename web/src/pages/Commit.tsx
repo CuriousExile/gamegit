@@ -58,7 +58,7 @@ export function CommitPage() {
         <>
           <div className="row">
             <span className="notice-line">
-              {q.data.diff.files.length} files changed{q.data.diff.truncated ? ' (only the first 300 are shown in full)' : ''}
+              {q.data.diff.files.length} {q.data.diff.files.length === 1 ? 'file' : 'files'} changed{q.data.diff.truncated ? ' (only the first 300 are shown in full)' : ''}
             </span>
             <span className="grow" />
             <DiffModeToggle />

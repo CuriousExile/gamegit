@@ -1,5 +1,8 @@
 # How merge requests earn points
 
+Scores appear on each merge request's **Score** tab: a preview while it is open, and the final
+score once it merges. See [reviewing and merging](reviewing.md) for the review flow.
+
 Every merged merge request gets a **score**. It becomes XP for the author, and 10 % of it goes
 to the approving reviewer. The score measures **how much functionality the change adds**, not
 how many lines it has or how complicated the code looks. It is computed by a fixed, versioned

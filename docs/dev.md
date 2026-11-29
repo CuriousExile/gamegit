@@ -95,6 +95,45 @@ A failing corpus run prints every case's itemized breakdown, which is the fastes
 see why a number moved. Language specifics live in tables under `crates/gg-score/src/lang/`.
 Rules for players are in [scoring.md](scoring.md).
 
+## Code and review API
+
+All routes are JSON under `/api/v1`. Revisions and paths are always query parameters, because
+branch names contain `/`. Project routes give **404** to non-members, including routes that
+name a child object by id.
+
+| Route | Who | What |
+|---|---|---|
+| `GET /projects/{p}/repos/{r}/branches` | reporter | branch tips |
+| `GET …/tree?rev&path`, `…/blob?rev&path` | reporter | directory listing; file text (≤ 1 MiB, binary detected like git) |
+| `GET …/raw?rev&path` | reporter | file bytes: `text/plain` or an attachment, `nosniff`, `sandbox` CSP |
+| `GET …/commits?rev&path&page`, `…/commits/{oid}` | reporter | history (50 per page); one commit with its diff |
+| `GET …/compare?base&head` | reporter | commits since the merge base and the diff |
+| `GET/POST …/mrs`, `GET/PATCH …/mrs/{n}` | reporter / developer | list, open, show, edit, close and reopen |
+| `GET …/mrs/{n}/diff`, `…/commits`, `…/score` | reporter | MR diff, commits, preview or final score (read-only) |
+| `GET/POST …/mrs/{n}/comments`, `PATCH/DELETE …/comments/{id}` | reporter | threads and inline comments |
+| `POST …/comments/{id}/resolve`, `…/apply` | see `docs/reviewing.md` | resolve a thread; apply a suggestion |
+| `POST/DELETE …/mrs/{n}/approve` | developer | approve at the current head, or revoke |
+| `POST …/mrs/{n}/merge {method, message?}` | developer | `merge`, `squash` or `ff` |
+| `GET/PUT /projects/{p}/settings` | reporter / maintainer | required approvals, allowed merge methods |
+
+Diffs are computed on the server from blobs, so both git modes render the same hunks. The
+limits are 1 MiB per side, 20 000 changed lines per file and 300 files with hunks per response.
+
+### Behaviour operators should know
+
+- **Blame** is not available yet (planned for the hardening milestone).
+- **Protected branches** arrive with the enterprise milestone. Until then, a direct push to a
+  target branch is allowed but earns no score: the MR is closed as merged by push.
+- **Pipelines** don't gate merges until CI lands.
+- **Approvals** are tied to the head they approved; any new head makes them stale.
+- **Comment markup** is plain text with `` `code` ``, fenced blocks and `suggestion` blocks,
+  rendered without HTML.
+- **Merge order:** the target ref moves first, then one transaction records the merge, its
+  final score and its history. If that transaction fails after the ref moved, the error is
+  logged, and the next push or MR page load marks the MR as merged by push, without a score.
+- **Scoring:** previews run in a background worker (2 jobs at a time). Known unit shapes of
+  the last 8 base trees are cached in memory, and a restart just recomputes them.
+
 ## Checks
 
 ```sh
@@ -102,3 +141,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 (cd web && npx vitest run && npx tsc -b)
 ```
+
+The server tests open many databases in parallel. On a PostgreSQL with the default
+`max_connections = 100` and other clients connected (such as a running dev server), a test can
+occasionally fail with `PoolTimedOut`. Stop other clients, raise `max_connections`, or run
+`cargo test -- --test-threads 4`.

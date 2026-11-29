@@ -267,7 +267,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .field-inline { display: flex; gap: 6px; align-items: center; }
 .field-block { display: flex; flex-direction: column; gap: 4px; font: bold 13px var(--serif); color: var(--code-fg); }
 .field-block textarea, .field-block input, .composer textarea { font: 14px/1.5 var(--mono); background: #0e0c0a; color: var(--code-fg); border: 1px solid #5a4630; padding: 8px; width: 100%; }
-.text-body { padding: 4px 6px; color: var(--code-fg); font: 15px/1.6 var(--serif); }
+.text-body { background: var(--code-bg); padding: 10px 14px; color: var(--code-fg); font: 15px/1.6 var(--serif); }
 .text-body code, .comment-body code { font: 13px var(--mono); background: #241d17; padding: 0 4px; }
 .text-code { margin: 6px 0; }
 .thread { background: #17130f; border: 1px solid #3a3028; padding: 10px 12px; margin: 6px 0; color: var(--code-fg); font: 14px/1.5 var(--serif); }
@@ -284,7 +284,9 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .suggestion { border: 1px solid #3f6b4a; margin: 6px 0; }
 .suggestion-head { font: bold 12px var(--serif); padding: 3px 8px; background: #14301c; color: #d7f5df; }
 .suggestion pre { margin: 0; }
-.score { color: var(--code-fg); font: 14px/1.5 var(--serif); }
+.score { background: var(--code-bg); padding: 12px 14px; color: var(--code-fg); font: 14px/1.5 var(--serif); }
+.score-table td:first-child { width: 90px; }
+.score-table td:nth-child(2) { width: 110px; }
 .score-total { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; font-size: 16px; margin-bottom: 12px; }
 .score-points { font: bold 26px var(--mono); color: #f3e2b0; }
 .score-status { color: #c8bba6; }
@@ -295,7 +297,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .score-pts { font: 13px var(--mono); white-space: nowrap; text-align: right; }
 .score-kind { font: 12px var(--mono); text-transform: uppercase; color: #9fc0d8; }
 .score-reasons { list-style: none; margin: 4px 0 0; padding: 0; color: #c8bba6; }
-.score-note { color: var(--code-fg); font: 15px var(--serif); }
+.score-note { background: var(--code-bg); padding: 12px 14px; margin: 0; color: var(--code-fg); font: 15px var(--serif); }
 .settings-form fieldset { border: 1px solid #6a5034; padding: 10px; display: flex; gap: 14px; flex-wrap: wrap; }
 .settings-form legend { padding: 0 6px; }
 .settings-form .field-block { color: var(--light); }
