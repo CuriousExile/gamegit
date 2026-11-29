@@ -620,3 +620,58 @@ async fn reporter_cannot_approve(pool: PgPool) {
     assert_eq!(bob.post(&format!("{MRS}/1/approve"), json!({})).await.0, StatusCode::CONFLICT, "closed MRs can't be approved");
 }
 }
+
+both_backends! {
+async fn target_rewritten_to_unrelated_history_is_a_blocker(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    git_ok(&w, &["checkout", "-q", "--orphan", "fresh"]).await;
+    commit_files(&w, &[("new.txt", b"fresh start\n")], "fresh").await;
+    git_ok(&w, &["push", "-q", "--force", &url, "fresh:main"]).await;
+    let (st, mr) = a.get(&format!("{MRS}/1")).await;
+    assert_eq!(st, StatusCode::OK, "{mr}");
+    assert!(blocker_kinds(&mr).contains(&"no_merge_base".to_string()), "{mr}");
+    let (st, body) = a.post(&format!("{MRS}/1/merge"), json!({"method": "merge"})).await;
+    assert_eq!(st, StatusCode::CONFLICT, "{body}");
+    assert_eq!(a.get(&format!("{MRS}/1/diff")).await.0, StatusCode::OK);
+}
+}
+
+both_backends! {
+async fn approval_of_a_head_that_moved_is_409(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    s.add_member(&s.bob, Role::Developer).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    commit_files(&w, &[("sneaky.rs", b"fn s() {}\n")], "sneaky").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    let (st, body) = bob.post(&format!("{MRS}/1/approve"), json!({"head_oid": mr["head_oid"]})).await;
+    assert_eq!((st, body["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("head_moved")), "{body}");
+    let (_, now) = a.get(&format!("{MRS}/1")).await;
+    assert_eq!(now["approvals"], json!([]));
+    let (st, _) = bob.post(&format!("{MRS}/1/approve"), json!({"head_oid": now["head_oid"]})).await;
+    assert_eq!(st, StatusCode::OK);
+}
+}
+
+both_backends! {
+async fn interrupted_pending_score_is_retried(pool: PgPool) {
+    let s = TestServer::start(pool.clone()).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    let head = mr["head_oid"].as_str().unwrap().to_string();
+    ready_score(&a, 1, &head).await;
+    // Simulate a job that died after creating its row (e.g. a restart).
+    sqlx::query("UPDATE mr_scores SET status = 'pending', report = NULL, total_milli = NULL, created_at = now() - interval '10 minutes'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let s2 = ready_score(&a, 1, &head).await;
+    assert_eq!(s2["status"], "ready", "{s2}");
+}
+}

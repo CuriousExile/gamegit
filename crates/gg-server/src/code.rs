@@ -82,3 +82,52 @@ pub async fn resolve_rev(
 pub fn parse_oid(s: &str) -> Result<ObjectId, ApiError> {
     gg_backend::parse_full_oid(s).ok_or_else(ApiError::not_found)
 }
+
+/// A blob's contents, or its size when that is over the cap (nothing is read then).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Capped {
+    Data(Vec<u8>),
+    TooLarge(u64),
+}
+
+/// Reads a blob only if it is at most `cap` bytes (the size is checked first).
+pub async fn read_capped(
+    git: &dyn gg_backend::GitBackend,
+    dir: &std::path::Path,
+    oid: ObjectId,
+    cap: u64,
+) -> Result<Capped, gg_backend::GitError> {
+    let size = git.blob_size(dir, oid).await?;
+    if size > cap {
+        return Ok(Capped::TooLarge(size));
+    }
+    Ok(Capped::Data(git.read_blob(dir, oid).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gg_backend::GitBackend;
+
+    #[tokio::test]
+    async fn read_capped_checks_size_first() {
+        let (_t, dir, _, head) = crate::testutil::two_commits(&[], &[("a.txt", vec![b'a'; 100])]);
+        let be = crate::testutil::Counting::default();
+        let blob = gg_git::NativeBackend
+            .lookup_path(&dir, head, "a.txt")
+            .await
+            .unwrap()
+            .unwrap()
+            .oid;
+        assert_eq!(
+            read_capped(&be, &dir, blob, 99).await.unwrap(),
+            Capped::TooLarge(100)
+        );
+        assert_eq!(be.read_count(), 0);
+        assert_eq!(
+            read_capped(&be, &dir, blob, 100).await.unwrap(),
+            Capped::Data(vec![b'a'; 100])
+        );
+        assert_eq!(be.read_count(), 1);
+    }
+}

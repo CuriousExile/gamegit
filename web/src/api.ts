@@ -128,6 +128,7 @@ export type Blocker =
   | { kind: 'target_missing' }
   | { kind: 'approvals'; have: number; need: number }
   | { kind: 'conflicts' }
+  | { kind: 'no_merge_base' }
   | { kind: 'method_unavailable'; method: string };
 export interface Mergeability {
   can_merge: boolean;
@@ -295,7 +296,7 @@ export const api = {
     call<Comment>('POST', `${repoPath(slug, name)}/mrs/${n}/comments/${id}/resolve`, { resolved }),
   applySuggestion: (slug: string, name: string, n: number, id: number, head_oid: string) =>
     call<Comment>('POST', `${repoPath(slug, name)}/mrs/${n}/comments/${id}/apply`, { head_oid }),
-  approve: (slug: string, name: string, n: number) => call<Mr>('POST', `${repoPath(slug, name)}/mrs/${n}/approve`, {}),
+  approve: (slug: string, name: string, n: number, head_oid: string) => call<Mr>('POST', `${repoPath(slug, name)}/mrs/${n}/approve`, { head_oid }),
   unapprove: (slug: string, name: string, n: number) => call<Mr>('DELETE', `${repoPath(slug, name)}/mrs/${n}/approve`),
   merge: (slug: string, name: string, n: number, method: MergeMethod, message?: string) =>
     call<Mr & { final_points: number }>('POST', `${repoPath(slug, name)}/mrs/${n}/merge`, { method, message }),

@@ -644,3 +644,39 @@ async fn delete_ref_is_cas() {
         assert_eq!(be.resolve(&repo, &r).await.unwrap(), None, "{name}");
     }
 }
+
+#[tokio::test]
+async fn backends_agree_on_sizes_and_batch_reads() {
+    let (_tmp, repo) = browse_repo();
+    let tree = rev(&repo, "main^{tree}");
+    let lib = rev(&repo, "main:src/lib.rs");
+    let bin = rev(&repo, "main:bin.dat");
+    let mut results = Vec::new();
+    for (name, be) in backends() {
+        assert_eq!(
+            be.blob_size(&repo, lib).await.unwrap(),
+            be.read_blob(&repo, lib).await.unwrap().len() as u64,
+            "{name}"
+        );
+        assert!(
+            be.blob_size(&repo, tree).await.is_err(),
+            "{name}: a tree is not a blob"
+        );
+        let files = be.list_files(&repo, tree).await.unwrap();
+        for f in files.iter().filter(|f| f.mode != 0o160000) {
+            assert_eq!(
+                f.size,
+                be.blob_size(&repo, f.oid).await.unwrap(),
+                "{name}: {}",
+                f.path
+            );
+        }
+        let batch = be.read_blobs(&repo, &[lib, bin, lib]).await.unwrap();
+        assert_eq!(batch.len(), 3, "{name}");
+        assert_eq!(batch[0], be.read_blob(&repo, lib).await.unwrap(), "{name}");
+        assert_eq!(batch[1], be.read_blob(&repo, bin).await.unwrap(), "{name}");
+        assert!(be.read_blobs(&repo, &[tree]).await.is_err(), "{name}");
+        results.push(files);
+    }
+    assert_eq!(results[0], results[1]);
+}

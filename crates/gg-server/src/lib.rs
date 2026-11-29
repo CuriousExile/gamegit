@@ -10,6 +10,8 @@ pub mod mr;
 pub mod score_cli;
 pub mod slug;
 pub mod state;
+#[cfg(test)]
+pub(crate) mod testutil;
 pub mod textdiff;
 pub mod web;
 

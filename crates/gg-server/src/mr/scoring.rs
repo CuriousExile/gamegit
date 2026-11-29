@@ -53,7 +53,8 @@ impl From<gg_store::StoreError> for ScoreSkip {
     }
 }
 
-/// The files changed between two commits, with contents (renames detected).
+/// The files changed between two commits, with contents (renames detected). Sizes are
+/// checked against `limits` before any content is read.
 pub async fn changes_between(
     git: &dyn GitBackend,
     dir: &Path,
@@ -73,25 +74,26 @@ pub async fn changes_between(
             limits.max_files
         )));
     }
-    let mut total = 0usize;
+    let mut total = 0u64;
+    let mut wanted = Vec::new();
+    for c in &diff {
+        for (_, oid) in [c.old, c.new].into_iter().flatten() {
+            total += git.blob_size(dir, oid).await?;
+            wanted.push(oid);
+        }
+    }
+    if total > limits.max_bytes as u64 {
+        return Err(ScoreSkip::TooLarge(format!(
+            "more than {} MiB of changed content",
+            limits.max_bytes >> 20
+        )));
+    }
+    let mut blobs = git.read_blobs(dir, &wanted).await?.into_iter();
     let mut out = Vec::with_capacity(diff.len());
     for c in diff {
-        let mut read = async |side: Option<(u32, ObjectId)>| -> Result<Option<Vec<u8>>, ScoreSkip> {
-            let Some((_, oid)) = side else {
-                return Ok(None);
-            };
-            let data = git.read_blob(dir, oid).await?;
-            total += data.len();
-            if total > limits.max_bytes {
-                return Err(ScoreSkip::TooLarge(format!(
-                    "more than {} MiB of changed content",
-                    limits.max_bytes >> 20
-                )));
-            }
-            Ok(Some(data))
-        };
-        let old = read(c.old).await?;
-        let new = read(c.new).await?;
+        let mut take = |side: Option<(u32, ObjectId)>| side.and_then(|_| blobs.next());
+        let old = take(c.old);
+        let new = take(c.new);
         out.push(FileChange {
             path: c.path,
             old_path: c.old_path,
@@ -100,6 +102,72 @@ pub async fn changes_between(
         });
     }
     Ok(out)
+}
+
+/// How much of a base tree copy detection may read.
+#[derive(Debug, Clone, Copy)]
+pub struct Budget {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+pub const BASE_BUDGET: Budget = Budget {
+    files: 20_000,
+    bytes: 128 << 20,
+};
+
+fn parent(p: &str) -> &str {
+    p.rsplit_once('/').map_or("", |(d, _)| d)
+}
+
+/// Analysable files of `tree` for copy detection, within `budget`. Files in the directories
+/// of `changed` paths come first, so a large repository still compares against the code
+/// next to the change. Sizes come from the tree listing; only chosen files are read, in one
+/// batch. Returns the files and whether the whole tree fitted.
+pub async fn base_files(
+    git: &dyn GitBackend,
+    dir: &Path,
+    tree: ObjectId,
+    changed: &[String],
+    budget: Budget,
+) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+    Ok(select_base_files(git, dir, tree, changed, budget).await?.0)
+}
+
+async fn select_base_files(
+    git: &dyn GitBackend,
+    dir: &Path,
+    tree: ObjectId,
+    changed: &[String],
+    budget: Budget,
+) -> Result<(Vec<(String, Vec<u8>)>, bool), GitError> {
+    let max_file = ScoringProfile::default().max_file_bytes as u64;
+    let near: std::collections::HashSet<&str> = changed.iter().map(|p| parent(p)).collect();
+    let mut files: Vec<_> = git
+        .list_files(dir, tree)
+        .await?
+        .into_iter()
+        .filter(|f| f.mode != GITLINK && f.size <= max_file && analysable_path(&f.path))
+        .collect();
+    files.sort_by(|a, b| {
+        (!near.contains(parent(&a.path)), &a.path).cmp(&(!near.contains(parent(&b.path)), &b.path))
+    });
+    let mut picked = Vec::new();
+    let mut bytes = 0u64;
+    for f in &files {
+        if picked.len() >= budget.files || bytes + f.size > budget.bytes {
+            break;
+        }
+        bytes += f.size;
+        picked.push(f);
+    }
+    let complete = picked.len() == files.len();
+    let oids: Vec<ObjectId> = picked.iter().map(|f| f.oid).collect();
+    let data = git.read_blobs(dir, &oids).await?;
+    Ok((
+        picked.iter().map(|f| f.path.clone()).zip(data).collect(),
+        complete,
+    ))
 }
 
 fn shapes_of(files: &[(String, Vec<u8>)]) -> BTreeSet<Fingerprint> {
@@ -146,8 +214,9 @@ pub async fn window_inputs(
     })
 }
 
-/// `(repository, base tree, scorer version)`.
-type ShapeKey = (i64, ObjectId, u32);
+/// `(repository, base tree, scorer version, selection)`; selection is 0 when the whole tree
+/// fitted the budget, otherwise a hash of the directories that were preferred.
+type ShapeKey = (i64, ObjectId, u32, u64);
 type Shapes = Arc<BTreeSet<Fingerprint>>;
 
 /// LRU of known-shape sets per base tree.
@@ -172,36 +241,66 @@ impl ShapeCache {
     }
 }
 
-/// Shapes of every analysable unit in the base tree (copy detection).
-async fn base_shapes(
+fn selection_key(changed: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let dirs: BTreeSet<&str> = changed.iter().map(|p| parent(p)).collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    dirs.hash(&mut h);
+    h.finish() | 1
+}
+
+/// Shapes of the analysable units in the base tree (copy detection), cached; one
+/// computation at a time, so concurrent jobs for the same base share the result.
+pub async fn base_shapes(
     st: &AppState,
     repo_id: i64,
     dir: &Path,
     base: ObjectId,
+    changed: &[String],
 ) -> Result<Shapes, ScoreSkip> {
     let tree = st.git.read_commit(dir, base).await?.tree;
-    let key = (repo_id, tree, SCORER_VERSION);
-    if let Some(v) = st.scoring.shapes.get(key) {
-        return Ok(v);
-    }
-    let profile = ScoringProfile::default();
-    let mut files = Vec::new();
-    for f in st.git.list_files(dir, tree).await? {
-        if f.mode == GITLINK || !analysable_path(&f.path) {
-            continue;
-        }
-        let data = st.git.read_blob(dir, f.oid).await?;
-        if data.len() <= profile.max_file_bytes {
-            files.push((f.path, data));
+    let full = (repo_id, tree, SCORER_VERSION, 0);
+    let partial = (repo_id, tree, SCORER_VERSION, selection_key(changed));
+    for key in [full, partial] {
+        if let Some(v) = st.scoring.shapes.get(key) {
+            return Ok(v);
         }
     }
+    let _one = st.scoring.compute.lock().await;
+    for key in [full, partial] {
+        if let Some(v) = st.scoring.shapes.get(key) {
+            return Ok(v);
+        }
+    }
+    let (files, complete) =
+        select_base_files(st.git.as_ref(), dir, tree, changed, BASE_BUDGET).await?;
     let shapes = Arc::new(
         tokio::task::spawn_blocking(move || shapes_of(&files))
             .await
             .map_err(|e| ScoreSkip::Failed(e.to_string()))?,
     );
-    st.scoring.shapes.put(key, shapes.clone());
+    st.scoring
+        .shapes
+        .put(if complete { full } else { partial }, shapes.clone());
     Ok(shapes)
+}
+
+/// Computes and caches the base shapes for the merge request's current revisions, so a merge
+/// does not have to do it while holding the repository's push lock.
+pub async fn warm(st: &AppState, dir: &Path, mr: &MergeRequest) {
+    let (Ok(head), Some(Ok(base))) = (
+        mr.head_oid.parse::<ObjectId>(),
+        mr.base_oid.as_deref().map(str::parse::<ObjectId>),
+    ) else {
+        return;
+    };
+    let changed: Vec<String> = match st.git.diff_trees(dir, Some(base), head, true).await {
+        Ok(d) => d.into_iter().map(|c| c.path).collect(),
+        Err(_) => return,
+    };
+    if let Err(e) = base_shapes(st, mr.repo_id, dir, base, &changed).await {
+        tracing::debug!(mr = mr.id, "warming base shapes: {e:?}");
+    }
 }
 
 /// The scorer's input for `base..head` by `author_id` at time `now`.
@@ -224,7 +323,8 @@ pub async fn build_input(
         profile.history_window_days,
     )
     .await?;
-    let mut known = (*base_shapes(st, repo_id, dir, base).await?).clone();
+    let changed: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
+    let mut known = (*base_shapes(st, repo_id, dir, base, &changed).await?).clone();
     known.extend(w.removed);
     Ok(ScoreInput {
         changes,
@@ -287,6 +387,8 @@ use crate::mr;
 pub struct ScoringWorker {
     tx: Mutex<Option<mpsc::UnboundedSender<i64>>>,
     pub shapes: ShapeCache,
+    /// Serializes base-shape computations (they are memory and CPU heavy).
+    compute: tokio::sync::Mutex<()>,
 }
 
 impl Default for ScoringWorker {
@@ -294,6 +396,7 @@ impl Default for ScoringWorker {
         ScoringWorker {
             tx: Mutex::new(None),
             shapes: ShapeCache::default(),
+            compute: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -500,6 +603,75 @@ mod tests {
         )
         .await;
         assert!(matches!(bytes, Err(ScoreSkip::TooLarge(_))), "{bytes:?}");
+    }
+
+    #[tokio::test]
+    async fn oversized_change_is_rejected_before_reading() {
+        let (_t, dir, base, head) = crate::testutil::two_commits(
+            &[("a.rs", b"fn a() {}\n".to_vec())],
+            &[
+                ("a.rs", b"fn b() {}\n".to_vec()),
+                ("big.rs", vec![b'/'; 5000]),
+            ],
+        );
+        let be = crate::testutil::Counting::default();
+        let r = changes_between(
+            &be,
+            &dir,
+            base,
+            head,
+            Limits {
+                max_files: 10,
+                max_bytes: 4000,
+            },
+        )
+        .await;
+        assert!(matches!(r, Err(ScoreSkip::TooLarge(_))), "{r:?}");
+        assert_eq!(
+            be.read_count(),
+            0,
+            "sizes are checked before any content is read"
+        );
+    }
+
+    #[tokio::test]
+    async fn base_files_respect_budget_and_prefer_nearby() {
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        for i in 0..6 {
+            files.push((
+                format!("far/f{i}.rs"),
+                format!("fn f{i}() {{}}\n").repeat(20).into_bytes(),
+            ));
+        }
+        files.push(("src/near.rs".into(), b"fn near() {}\n".repeat(20)));
+        files.push(("src/huge.rs".into(), vec![b' '; 2_000_000]));
+        files.push(("README.md".into(), b"docs".to_vec()));
+        let refs: Vec<(&str, Vec<u8>)> =
+            files.iter().map(|(p, c)| (p.as_str(), c.clone())).collect();
+        let (_t, dir, _, head) = crate::testutil::two_commits(&[], &refs);
+        let be = crate::testutil::Counting::default();
+        let tree = be.read_commit(&dir, head).await.unwrap().tree;
+        // Room for exactly two ordinary files: the one next to the change comes first.
+        let room = (files[6].1.len() + files[0].1.len()) as u64;
+        let picked = base_files(
+            &be,
+            &dir,
+            tree,
+            &["src/new.rs".to_string()],
+            Budget {
+                files: 100,
+                bytes: room,
+            },
+        )
+        .await
+        .unwrap();
+        let paths: Vec<&str> = picked.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(paths, ["src/near.rs", "far/f0.rs"]);
+        assert_eq!(
+            be.read_count(),
+            2,
+            "huge, non-code and over-budget files are never read"
+        );
     }
 
     #[sqlx::test(migrations = "../gg-store/migrations")]

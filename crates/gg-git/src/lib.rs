@@ -85,6 +85,33 @@ impl GitBackend for NativeBackend {
         .await
     }
 
+    async fn read_blobs(&self, repo: &Path, oids: &[ObjectId]) -> Result<Vec<Vec<u8>>, GitError> {
+        let (repo, oids) = (repo.to_path_buf(), oids.to_vec());
+        blocking(move || {
+            let r = Repository::open(&repo)?;
+            oids.iter()
+                .map(|oid| match r.odb.read(oid)? {
+                    Some((object::ObjectKind::Blob, data)) => Ok(data),
+                    Some(_) => Err(GitError::Protocol(format!("{oid} is not a blob"))),
+                    None => Err(GitError::NotFound),
+                })
+                .collect()
+        })
+        .await
+    }
+
+    async fn blob_size(&self, repo: &Path, oid: ObjectId) -> Result<u64, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(
+            move || match Repository::open(&repo)?.odb.kind_and_size(&oid)? {
+                Some((object::ObjectKind::Blob, size)) => Ok(size),
+                Some(_) => Err(GitError::Protocol(format!("{oid} is not a blob"))),
+                None => Err(GitError::NotFound),
+            },
+        )
+        .await
+    }
+
     async fn merge_commits(
         &self,
         repo: &Path,

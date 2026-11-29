@@ -227,6 +227,34 @@ impl GitCliBackend {
             .collect()
     }
 
+    /// `ls-tree -l -z` output: `<mode> <type> <oid> <size>\t<path>\0` (size `-` for submodules).
+    fn parse_ls_tree_long(out: &[u8]) -> Result<Vec<FileEntry>, GitError> {
+        let bad = |m: &str| GitError::Protocol(format!("bad ls-tree line {m:?}"));
+        let mut v = Vec::new();
+        for rec in out.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let tab = rec
+                .iter()
+                .position(|&b| b == b'\t')
+                .ok_or_else(|| bad(""))?;
+            let meta = String::from_utf8_lossy(&rec[..tab]);
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            let [mode, _, oid, size] = parts[..] else {
+                return Err(bad(&meta));
+            };
+            v.push(FileEntry {
+                path: String::from_utf8_lossy(&rec[tab + 1..]).into_owned(),
+                mode: u32::from_str_radix(mode, 8).map_err(|_| bad(&meta))?,
+                oid: oid.parse().map_err(|_| bad(&meta))?,
+                size: if size == "-" {
+                    0
+                } else {
+                    size.parse().map_err(|_| bad(&meta))?
+                },
+            });
+        }
+        Ok(v)
+    }
+
     /// `ls-tree -z` output: `<mode> <type> <oid>\t<path>\0`.
     fn parse_ls_tree(out: &[u8]) -> Result<Vec<(u32, ObjectId, String)>, GitError> {
         let mut v = Vec::new();
@@ -514,6 +542,41 @@ impl GitBackend for GitCliBackend {
         self.run(c).await
     }
 
+    async fn read_blobs(&self, repo: &Path, oids: &[ObjectId]) -> Result<Vec<Vec<u8>>, GitError> {
+        ensure_repo(repo)?;
+        let hex: Vec<String> = oids.iter().map(ObjectId::to_string).collect();
+        self.cat_objects(repo, &hex)
+            .await?
+            .into_iter()
+            .zip(oids)
+            .map(|(o, oid)| match o {
+                Some((kind, data)) if kind == "blob" => Ok(data),
+                Some(_) => Err(GitError::Protocol(format!("{oid} is not a blob"))),
+                None => Err(GitError::NotFound),
+            })
+            .collect()
+    }
+
+    async fn blob_size(&self, repo: &Path, oid: ObjectId) -> Result<u64, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args(["cat-file", "--batch-check=%(objecttype) %(objectsize)"])
+            .stdin(Stdio::piped());
+        let mut child = c.spawn()?;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin.write_all(format!("{oid}\n").as_bytes()).await?;
+        drop(stdin);
+        let out = child.wait_with_output().await?;
+        let line = String::from_utf8_lossy(&out.stdout);
+        match line.trim().split_once(' ') {
+            Some(("blob", size)) => size
+                .parse()
+                .map_err(|_| GitError::Protocol(format!("bad size for {oid}"))),
+            Some((_, "missing")) | None => Err(GitError::NotFound),
+            Some(_) => Err(GitError::Protocol(format!("{oid} is not a blob"))),
+        }
+    }
+
     async fn merge_commits(
         &self,
         repo: &Path,
@@ -755,15 +818,13 @@ impl GitBackend for GitCliBackend {
         c.args([
             "ls-tree",
             "-r",
+            "-l",
             "-z",
             "--full-tree",
             "--end-of-options",
             &tree.to_string(),
         ]);
-        let mut v: Vec<FileEntry> = Self::parse_ls_tree(&self.run(c).await?)?
-            .into_iter()
-            .map(|(mode, oid, path)| FileEntry { path, mode, oid })
-            .collect();
+        let mut v: Vec<FileEntry> = Self::parse_ls_tree_long(&self.run(c).await?)?;
         v.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(v)
     }

@@ -33,6 +33,8 @@ export function blockerText(b: Blocker): string {
       return `Needs ${b.need} approval${b.need === 1 ? '' : 's'} (has ${b.have}).`;
     case 'conflicts':
       return 'The branches conflict in:';
+    case 'no_merge_base':
+      return 'The branches no longer share any history.';
     case 'method_unavailable':
       return `The ${b.method} method is disabled for this project.`;
   }
@@ -48,8 +50,10 @@ function Approvals({ mr, meId, slug, name }: { mr: Mr; meId?: number; slug: stri
   const qc = useQueryClient();
   const mine = mr.approvals.find((a) => a.user?.id === meId && !a.stale);
   const act = useMutation({
-    mutationFn: () => (mine ? api.unapprove(slug, name, mr.number) : api.approve(slug, name, mr.number)),
+    mutationFn: () => (mine ? api.unapprove(slug, name, mr.number) : api.approve(slug, name, mr.number, mr.head_oid)),
     onSuccess: (m) => qc.setQueryData(['mr', slug, name, mr.number, 'mr'], m),
+    // The MR moved since this page loaded: show the new head before approving again.
+    onError: () => qc.invalidateQueries({ queryKey: ['mr', slug, name, mr.number] }),
   });
   return (
     <section className="panel" aria-label="Approvals">

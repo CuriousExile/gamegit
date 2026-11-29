@@ -193,14 +193,23 @@ pub async fn diff_commits(
             .any(|(mode, _)| *mode == GITLINK);
         let mut d = BlobDiff::default();
         if i < MAX_FILES && !submodule {
-            let read = |side: Option<(u32, gg_backend::ObjectId)>| async move {
-                match side {
-                    Some((_, oid)) => git.read_blob(dir, oid).await.map(Some),
-                    None => Ok(None),
-                }
-            };
-            let (a, b) = (read(c.old).await?, read(c.new).await?);
-            d = diff_blobs(a.as_deref(), b.as_deref(), 3);
+            // Sizes first: a huge blob is never loaded just to be summarized.
+            let mut too_large = false;
+            for (_, oid) in [c.old, c.new].into_iter().flatten() {
+                too_large |= git.blob_size(dir, oid).await? > MAX_SIDE_BYTES as u64;
+            }
+            if too_large {
+                d.too_large = true;
+            } else {
+                let read = |side: Option<(u32, gg_backend::ObjectId)>| async move {
+                    match side {
+                        Some((_, oid)) => git.read_blob(dir, oid).await.map(Some),
+                        None => Ok(None),
+                    }
+                };
+                let (a, b) = (read(c.old).await?, read(c.new).await?);
+                d = diff_blobs(a.as_deref(), b.as_deref(), 3);
+            }
         }
         let mode = |s: Option<(u32, gg_backend::ObjectId)>| s.map(|(m, _)| format!("{m:06o}"));
         files.push(FileDiff {
@@ -309,6 +318,20 @@ mod tests {
         assert_eq!(h.lines[2].text, "c\r");
         let lossy = diff_blobs(None, Some(b"caf\xe9\n"), 3);
         assert_eq!(lossy.hunks[0].lines[0].text, "caf\u{fffd}");
+    }
+
+    #[tokio::test]
+    async fn oversized_blobs_are_not_read() {
+        let big = vec![b'x'; MAX_SIDE_BYTES + 10];
+        let (_t, dir, base, head) = crate::testutil::two_commits(
+            &[("small.txt", b"a\n".to_vec())],
+            &[("small.txt", b"b\n".to_vec()), ("big.txt", big)],
+        );
+        let be = crate::testutil::Counting::default();
+        let d = diff_commits(&be, &dir, Some(base), head).await.unwrap();
+        let big = d.files.iter().find(|f| f.path == "big.txt").unwrap();
+        assert!(big.too_large && big.hunks.is_empty());
+        assert_eq!(be.read_count(), 2, "only small.txt's two sides are read");
     }
 
     #[test]
