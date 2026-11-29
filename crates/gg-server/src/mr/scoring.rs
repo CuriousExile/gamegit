@@ -524,6 +524,7 @@ mod tests {
                 .await
                 .unwrap();
             let fin = FinalScore {
+                status: "ready".into(),
                 base_oid: "bb".into(),
                 head_oid: "aa".into(),
                 scorer_version: 1,

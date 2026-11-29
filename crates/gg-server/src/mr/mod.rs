@@ -1,5 +1,6 @@
 //! Merge requests: creation, tracking of pushed heads and bases, mergeability.
 
+pub mod merge;
 pub mod scoring;
 
 use std::collections::{BTreeMap, HashMap};

@@ -185,7 +185,7 @@ impl Store {
         if let Some(s) = score {
             sqlx::query(
                 "INSERT INTO mr_scores (mr_id, base_oid, head_oid, scorer_version, status, report,
-                    total_milli, is_final) VALUES ($1,$2,$3,$4,'ready',$5,$6,true)",
+                    total_milli, is_final) VALUES ($1,$2,$3,$4,$7,$5,$6,true)",
             )
             .bind(mr_id)
             .bind(&s.base_oid)
@@ -193,6 +193,7 @@ impl Store {
             .bind(s.scorer_version)
             .bind(&s.report)
             .bind(s.total_milli)
+            .bind(&s.status)
             .execute(&mut *tx)
             .await?;
             for (key, raw) in history {
@@ -405,6 +406,7 @@ pub(crate) mod tests {
         let (u, r) = setup(&store).await;
         let m = mr(&store, &r, &u, "f").await;
         let fin = FinalScore {
+            status: "ready".into(),
             base_oid: "bb".into(),
             head_oid: "aa".into(),
             scorer_version: 1,
@@ -491,6 +493,7 @@ pub(crate) mod tests {
                     "merge",
                     Some("ee"),
                     Some(FinalScore {
+                        status: "ready".into(),
                         base_oid: "bb".into(),
                         head_oid: "aa".into(),
                         scorer_version: 1,

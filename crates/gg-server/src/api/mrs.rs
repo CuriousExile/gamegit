@@ -461,3 +461,40 @@ pub async fn score(
     let m = load(&st, &ctx, &number).await?;
     Ok(Json(current_score(&st, &m).await?))
 }
+
+#[derive(Deserialize)]
+pub struct MergeReq {
+    method: String,
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct MergeResp {
+    #[serde(flatten)]
+    mr: MrDto,
+    final_points: i64,
+}
+
+pub async fn merge(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+    Json(req): Json<MergeReq>,
+) -> Result<Json<MergeResp>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Developer).await?;
+    let method = mr::merge::Method::parse(&req.method)
+        .ok_or_else(|| ApiError::bad_request(format!("unknown merge method {:?}", req.method)))?;
+    let (m, res) = mr::merge::merge_now(
+        &st,
+        &ctx,
+        parse_number(&number)?,
+        method,
+        req.message.as_deref(),
+        &u,
+    )
+    .await?;
+    Ok(Json(MergeResp {
+        mr: dto(&st, &ctx, m, &u).await?,
+        final_points: res.total_milli.saturating_add(500) / 1000,
+    }))
+}
