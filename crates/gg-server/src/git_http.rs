@@ -260,10 +260,11 @@ async fn rpc(
             match st.git.list_refs(&dir).await {
                 Ok(after) => {
                     let updates = diff_refs(&before, &after);
-                    if !updates.is_empty()
-                        && let Err(e) = st.store.log_ref_updates(repo.id, user.id, &updates).await
-                    {
-                        tracing::error!("logging ref updates: {e}");
+                    if !updates.is_empty() {
+                        if let Err(e) = st.store.log_ref_updates(repo.id, user.id, &updates).await {
+                            tracing::error!("logging ref updates: {e}");
+                        }
+                        crate::mr::on_push_repo(&st, &repo, &updates, &user).await;
                     }
                 }
                 Err(e) => tracing::error!("listing refs after push: {e}"),

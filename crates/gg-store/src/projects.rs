@@ -32,6 +32,15 @@ impl Store {
         Ok(p)
     }
 
+    pub async fn project_by_id(&self, id: i64) -> Result<Option<Project>> {
+        Ok(
+            sqlx::query_as::<_, Project>(&format!("SELECT {COLS} FROM projects p WHERE p.id = $1"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?,
+        )
+    }
+
     pub async fn project_by_slug(&self, slug: &str) -> Result<Option<Project>> {
         Ok(sqlx::query_as::<_, Project>(&format!(
             "SELECT {COLS} FROM projects p WHERE p.slug = $1"

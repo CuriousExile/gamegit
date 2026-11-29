@@ -160,7 +160,7 @@ impl Store {
     pub async fn merge_mr_tx(
         &self,
         mr_id: i64,
-        merged_by: i64,
+        merged_by: Option<i64>,
         method: &str,
         merge_commit_oid: Option<&str>,
         score: Option<FinalScore>,
@@ -419,7 +419,7 @@ pub(crate) mod tests {
                 store
                     .merge_mr_tx(
                         m.id,
-                        u.id,
+                        Some(u.id),
                         "squash",
                         Some("ee"),
                         Some(fin),
@@ -470,7 +470,7 @@ pub(crate) mod tests {
         let m = mr(&store, &r, &u, "f").await;
         assert!(
             store
-                .merge_mr_tx(m.id, u.id, "push", None, None, &[], &[])
+                .merge_mr_tx(m.id, Some(u.id), "push", None, None, &[], &[])
                 .await
                 .unwrap()
         );
@@ -487,7 +487,7 @@ pub(crate) mod tests {
             store
                 .merge_mr_tx(
                     m.id,
-                    who.id,
+                    Some(who.id),
                     "merge",
                     Some("ee"),
                     Some(FinalScore {
