@@ -9,6 +9,10 @@ import { ProjectsPage } from './pages/Projects';
 import { CommitPage } from './pages/Commit';
 import { CommitsPage } from './pages/Commits';
 import { ComparePage } from './pages/Compare';
+import { MergeRequestPage } from './pages/MergeRequest';
+import { MergeRequestsPage } from './pages/MergeRequests';
+import { NewMergeRequestPage } from './pages/NewMergeRequest';
+import { ProjectSettingsPage } from './pages/ProjectSettings';
 import { RepoPage } from './pages/Repo';
 import { RepoCodePage } from './pages/RepoCode';
 import { TokensPage } from './pages/Tokens';
@@ -84,6 +88,10 @@ function Shell() {
           <Route path="/p/:slug/r/:name/commits" element={<CommitsPage />} />
           <Route path="/p/:slug/r/:name/commit/:oid" element={<CommitPage />} />
           <Route path="/p/:slug/r/:name/compare" element={<ComparePage />} />
+          <Route path="/p/:slug/r/:name/mrs" element={<MergeRequestsPage />} />
+          <Route path="/p/:slug/r/:name/mrs/new" element={<NewMergeRequestPage />} />
+          <Route path="/p/:slug/r/:name/mrs/:number" element={<MergeRequestPage />} />
+          <Route path="/p/:slug/settings" element={<ProjectSettingsPage />} />
           <Route path="/tokens" element={<TokensPage />} />
           <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
         </Routes>

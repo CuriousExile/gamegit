@@ -30,6 +30,11 @@ export function ProjectPage() {
       <Textured kind="wood" seedKey={`board:project:${slug}:back`} opts={{ dir: 'v', plank: 15, dark: true }} className="backboard">
         <Ribbon banner seedKey={`banner:${slug}`} className="board-banner">{p?.name ?? slug}</Ribbon>
         {p?.description && <p className="on-wood lead">{p.description}</p>}
+        {p && canManage(p.role) && (
+          <p className="on-wood">
+            <Link to={`/p/${encodeURIComponent(slug)}/settings`}>Review rules</Link>
+          </p>
+        )}
         <h2 className="on-wood section-title">Repositories</h2>
         <div className="notes">
           {repos.data?.map((r) => (
