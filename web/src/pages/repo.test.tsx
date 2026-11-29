@@ -11,7 +11,7 @@ describe('repo page', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('copy_without_clipboard_api_does_not_claim_success', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(detail), { status: 200 })));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/branches') ? [] : detail), { status: 200 })));
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     render(
       <QueryClientProvider client={new QueryClient()}>

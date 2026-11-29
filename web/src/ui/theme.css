@@ -8,6 +8,11 @@
   --gold: #f3c75a;
   --code-bg: #14110e;
   --code-fg: #ddd6c9;
+  --diff-add-bg: #14301c;
+  --diff-del-bg: #3a1616;
+  --diff-hunk-bg: #1d2533;
+  --diff-add-mark: #7fe0a0;
+  --diff-del-mark: #ffaaa0;
   --ol: 0 -1px 0 #0a0502, 0 1px 0 #0a0502, -1px 0 0 #0a0502, 1px 0 0 #0a0502, 1px 1px 0 #0a0502, -1px -1px 0 #0a0502,
     1px -1px 0 #0a0502, -1px 1px 0 #0a0502;
   --hard-shadow: drop-shadow(4px 4px 0 rgba(0, 0, 0, 0.55)) drop-shadow(0 8px 10px rgba(0, 0, 0, 0.45));
@@ -142,7 +147,9 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .login-title { margin: 0; display: flex; align-items: center; gap: 12px; font-size: 30px; color: var(--ink); }
 
 /* ---------- code surfaces: clean, readable, roomy ---------- */
-.repo-page { max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 26px; }
+.repo-page { margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+/* Code and review pages use the whole width (spec §9: code gets the dominant area). */
+.main:has(.repo-page) { max-width: none; padding: 28px 24px; }
 .crumbs { padding: 0; }
 .repo-ribbon { width: max-content; min-width: 260px; font-size: 18px; font-weight: bold; }
 .code-frame { width: 100%; }
@@ -175,3 +182,63 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .token-list li { display: flex; align-items: center; gap: 16px; color: var(--light); text-shadow: var(--ol); }
 .token-name { font-weight: bold; min-width: 160px; }
 .token-list .btn-wax { margin-left: auto; }
+
+/* ---------- repository pages ---------- */
+.repo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; }
+.repo-tabs { display: flex; gap: 6px; }
+.repo-tab { padding: 8px 14px; font: bold 14px var(--serif); color: var(--light); text-shadow: var(--ol); text-decoration: none; border-bottom: 3px solid transparent; }
+.repo-tab.active, .repo-tab:hover { border-bottom-color: var(--gold); }
+.branch-select { font: 14px var(--mono); background: var(--code-bg); color: var(--code-fg); border: 2px solid #5a4630; padding: 6px 8px; }
+.path-crumbs { font: 14px var(--mono); color: var(--code-fg); }
+.path-crumbs a { color: var(--gold); }
+.head-tools { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+.plain-toggle { display: flex; gap: 6px; align-items: center; color: var(--light); text-shadow: var(--ol); font-size: 14px; }
+.code-surface-plain { background: var(--code-bg); border: 1px solid #3a3028; padding: 10px; }
+.tree-list { list-style: none; margin: 0; padding: 0; font: 14px/1.4 var(--mono); }
+.tree-list li { display: grid; grid-template-columns: 26px 1fr; gap: 6px; padding: 6px 10px; border-bottom: 1px solid #241d17; background: var(--code-bg); }
+.tree-list a { color: #e8d6b0; text-decoration: none; }
+.tree-list a:hover, .tree-list a:focus-visible { text-decoration: underline; color: #fff2d2; }
+.tree-icon { color: #9fc0d8; }
+.code-view { padding: 0; }
+.cv-row { display: grid; grid-template-columns: 64px 1fr; }
+.cv-row:target { background: #3a2f12; }
+.ln { color: #8f8574; text-align: right; padding: 0 12px 0 0; user-select: none; text-decoration: none; font: inherit; }
+.cv-text { white-space: pre; padding-right: 16px; }
+.commit-list { list-style: none; margin: 0; padding: 0; }
+.commit-list li { display: grid; grid-template-columns: 1fr auto auto; gap: 16px; align-items: baseline; padding: 10px 14px; background: var(--code-bg); border-bottom: 1px solid #241d17; color: var(--code-fg); }
+.commit-list a { color: #e8d6b0; }
+.commit-title { font-weight: bold; }
+.commit-meta { color: #a89c88; font-size: 13px; }
+.oid { font: 13px var(--mono); color: #d9a441; }
+.commit-message { white-space: pre-wrap; font: 14px/1.55 var(--mono); color: var(--code-fg); background: var(--code-bg); padding: 14px; margin: 0; }
+.notice-line { color: var(--light); text-shadow: var(--ol); }
+
+/* ---------- diffs ---------- */
+.diff-view { display: flex; flex-direction: column; gap: 18px; }
+.diff-file { background: var(--code-bg); color: var(--code-fg); border: 1px solid #3a3028; }
+.diff-file-head { position: sticky; top: 78px; z-index: 2; display: flex; gap: 12px; align-items: center; padding: 8px 12px; background: #221c16; border-bottom: 1px solid #3a3028; font: 13.5px var(--mono); }
+.diff-toggle { background: none; border: 1px solid #5a4630; color: var(--code-fg); width: 28px; height: 26px; font: inherit; }
+.diff-path { font-weight: bold; color: #f0e4cc; word-break: break-all; }
+.diff-status { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #c8bba6; }
+.diff-stat { margin-left: auto; }
+.stat-add { color: var(--diff-add-mark); }
+.stat-del { color: var(--diff-del-mark); }
+.diff-body { font: 13.5px/1.6 var(--mono); overflow-x: auto; }
+.diff-hunk { background: var(--diff-hunk-bg); color: var(--code-fg); padding: 2px 12px; }
+.diff-row { display: grid; grid-template-columns: 56px 56px 22px 1fr; min-width: max-content; }
+.diff-row[data-kind='add'], .split-half[data-kind='add'] { background: var(--diff-add-bg); }
+.diff-row[data-kind='del'], .split-half[data-kind='del'] { background: var(--diff-del-bg); }
+[data-kind='add'] .diff-marker { color: var(--diff-add-mark); }
+[data-kind='del'] .diff-marker { color: var(--diff-del-mark); }
+.split-half[data-kind='empty'] { background: #0e0c0a; }
+.diff-text { white-space: pre; padding-right: 16px; }
+.ln-btn { background: none; border: none; color: #8f8574; text-align: right; padding: 0 10px 0 0; }
+.ln-btn:hover, .ln-btn:focus-visible { color: var(--gold); background: rgba(243, 199, 90, 0.12); }
+.split-row { display: grid; grid-template-columns: 1fr 1fr; }
+.split-half { display: grid; grid-template-columns: 56px 22px 1fr; min-width: 0; overflow: hidden; }
+.split-half + .split-half { border-left: 1px solid #3a3028; }
+.diff-placeholder { padding: 14px; color: #c8bba6; font: 14px var(--serif); }
+.diff-placeholder a { color: var(--gold); }
+.diff-extras { padding: 8px 12px 8px 134px; background: #17130f; border-top: 1px solid #2c241c; border-bottom: 1px solid #2c241c; font: 14px/1.5 var(--serif); white-space: normal; }
+.no-eol { color: #8f8574; }
+.diff-tools { display: flex; gap: 10px; align-items: center; }
