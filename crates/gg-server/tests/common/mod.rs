@@ -208,3 +208,106 @@ pub async fn work_repo(dir: &Path) -> String {
     git_ok(dir, &["commit", "-q", "-m", "first"]).await;
     git_ok(dir, &["rev-parse", "HEAD"]).await.trim().to_string()
 }
+
+pub const CSRF: (&str, &str) = ("X-Gamegit-Csrf", "1");
+
+/// A logged-in JSON API client (`path` is relative to `/api/v1`).
+pub struct Api {
+    pub c: reqwest::Client,
+    pub base: String,
+}
+
+impl Api {
+    pub async fn login(s: &TestServer, user: &str, pw: &str) -> Api {
+        let c = reqwest::Client::builder()
+            .cookie_store(true)
+            .build()
+            .unwrap();
+        let r = c
+            .post(format!("{}/api/v1/session", s.base))
+            .json(&serde_json::json!({"username": user, "password": pw}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "login {user}");
+        Api {
+            c,
+            base: format!("{}/api/v1", s.base),
+        }
+    }
+
+    pub async fn send(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        let mut rb = self
+            .c
+            .request(method, format!("{}{path}", self.base))
+            .header(CSRF.0, CSRF.1);
+        if let Some(b) = body {
+            rb = rb.json(&b);
+        }
+        let r = rb.send().await.unwrap();
+        let status = r.status();
+        let text = r.text().await.unwrap();
+        (
+            status,
+            serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
+        )
+    }
+
+    pub async fn get(&self, path: &str) -> (reqwest::StatusCode, serde_json::Value) {
+        self.send(reqwest::Method::GET, path, None).await
+    }
+    pub async fn post(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        self.send(reqwest::Method::POST, path, Some(body)).await
+    }
+    pub async fn patch(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        self.send(reqwest::Method::PATCH, path, Some(body)).await
+    }
+    pub async fn put(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> (reqwest::StatusCode, serde_json::Value) {
+        self.send(reqwest::Method::PUT, path, Some(body)).await
+    }
+    pub async fn delete(&self, path: &str) -> (reqwest::StatusCode, serde_json::Value) {
+        self.send(reqwest::Method::DELETE, path, None).await
+    }
+}
+
+/// Writes `files` (path, content) in `dir`, commits them and returns the new HEAD.
+pub async fn commit_files(dir: &Path, files: &[(&str, &[u8])], msg: &str) -> String {
+    for (p, c) in files {
+        let path = dir.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, c).unwrap();
+    }
+    git_ok(dir, &["add", "-A"]).await;
+    git_ok(dir, &["commit", "-q", "-m", msg]).await;
+    git_ok(dir, &["rev-parse", "HEAD"]).await.trim().to_string()
+}
+
+/// URL-encodes a query value.
+pub fn q(v: &str) -> String {
+    let mut out = String::new();
+    for b in v.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
