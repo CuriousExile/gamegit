@@ -3,6 +3,7 @@
 mod admin;
 pub mod code;
 pub mod comments;
+pub mod issues;
 pub mod mrs;
 pub mod people;
 mod projects;
@@ -29,7 +30,46 @@ pub fn routes() -> Router<AppState> {
         .route("/tokens/{id}", delete(tokens::remove))
         .route("/projects", get(projects::list).post(projects::create))
         .route("/projects/{slug}", get(projects::show))
-        .route("/projects/{slug}/members", post(projects::set_member))
+        .route(
+            "/projects/{slug}/members",
+            get(projects::members).post(projects::set_member),
+        )
+        .route(
+            "/projects/{slug}/issues",
+            get(issues::list).post(issues::create),
+        )
+        .route(
+            "/projects/{slug}/issues/{number}",
+            get(issues::show).patch(issues::update),
+        )
+        .route(
+            "/projects/{slug}/issues/{number}/claim",
+            post(issues::claim).delete(issues::unclaim),
+        )
+        .route(
+            "/projects/{slug}/issues/{number}/comments",
+            get(issues::comments).post(issues::add_comment),
+        )
+        .route(
+            "/projects/{slug}/issues/{number}/comments/{id}",
+            patch(issues::edit_comment).delete(issues::delete_comment),
+        )
+        .route(
+            "/projects/{slug}/labels",
+            get(issues::labels).post(issues::create_label),
+        )
+        .route(
+            "/projects/{slug}/labels/{id}",
+            patch(issues::update_label).delete(issues::delete_label),
+        )
+        .route(
+            "/projects/{slug}/milestones",
+            get(issues::milestones).post(issues::create_milestone),
+        )
+        .route(
+            "/projects/{slug}/milestones/{id}",
+            patch(issues::update_milestone),
+        )
         .route(
             "/projects/{slug}/repos",
             get(repos::list).post(repos::create),

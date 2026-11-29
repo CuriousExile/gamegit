@@ -95,8 +95,21 @@ pub struct MrDto {
     source_missing: bool,
     mergeability: Mergeability,
     approvals: Vec<ApprovalDto>,
+    /// Quests this merge request closes (R1) and whether merging resolves them (R2).
+    quests: Vec<QuestRef>,
     /// What the viewer may do here.
     can: Abilities,
+}
+
+#[derive(Serialize)]
+pub struct QuestRef {
+    number: i64,
+    title: String,
+    state: gg_store::IssueState,
+    bounty: i64,
+    assignee: Option<UserRef>,
+    eligible: bool,
+    reason: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -145,8 +158,25 @@ pub async fn dto(
             created_at: a.created_at,
         });
     }
+    let mut quests = Vec::new();
+    for q in st.store.links_for_mr(mr.id).await? {
+        let reason = crate::game::quest_ineligibility(&q, mr.author_id);
+        quests.push(QuestRef {
+            assignee: match q.assignee_id {
+                Some(a) => users.get(st, a).await?,
+                None => None,
+            },
+            number: q.number,
+            title: q.title,
+            state: q.state,
+            bounty: q.bounty,
+            eligible: reason.is_none(),
+            reason,
+        });
+    }
     let open = mr.state == MrState::Open;
     Ok(MrDto {
+        quests,
         can: Abilities {
             edit: may_edit(viewer, ctx, &mr),
             approve: open && ctx.role >= Role::Developer && mr.author_id != viewer.id,
@@ -288,6 +318,9 @@ pub async fn update(
         st.store
             .update_mr_text(m.id, title.trim(), description)
             .await?;
+        if let Some(fresh) = st.store.mr_by_id(m.id).await? {
+            crate::game::refresh_mr_links(&st, ctx.project.id, &fresh).await?;
+        }
     }
     match req.state.as_deref() {
         None => {}

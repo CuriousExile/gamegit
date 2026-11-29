@@ -4,9 +4,9 @@ use axum::{
     http::StatusCode,
 };
 use gg_store::Role;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::{ProjectDto, project_access, require};
+use super::{ProjectDto, mrs::UserRef, project_access, require};
 use crate::{auth::CurrentUser, error::ApiError, slug, state::AppState};
 
 #[derive(Deserialize)]
@@ -50,6 +50,12 @@ pub async fn create(
         .store
         .create_project(&req.slug, name, req.description.trim(), u.id)
         .await?;
+    let default_share = st.config.economy.default_reviewer_share_permille;
+    let mut settings = st.store.project_settings(p.id).await?;
+    if settings.reviewer_share_permille != default_share {
+        settings.reviewer_share_permille = default_share;
+        st.store.set_project_settings(p.id, &settings).await?;
+    }
     Ok((StatusCode::CREATED, Json(ProjectDto::new(p, Role::Owner))))
 }
 
@@ -60,6 +66,33 @@ pub async fn show(
 ) -> Result<Json<ProjectDto>, ApiError> {
     let (p, role) = project_access(&st, &u, &slug).await?;
     Ok(Json(ProjectDto::new(p, role)))
+}
+
+#[derive(Serialize)]
+pub struct MemberDto {
+    user: UserRef,
+    #[serde(serialize_with = "super::ser_role")]
+    role: Role,
+}
+
+pub async fn members(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path(slug): Path<String>,
+) -> Result<Json<Vec<MemberDto>>, ApiError> {
+    let (p, role) = project_access(&st, &u, &slug).await?;
+    require(role, Role::Reporter)?;
+    Ok(Json(
+        st.store
+            .members(p.id)
+            .await?
+            .into_iter()
+            .map(|(u, role)| MemberDto {
+                user: UserRef::from(&u),
+                role,
+            })
+            .collect(),
+    ))
 }
 
 #[derive(Deserialize)]
