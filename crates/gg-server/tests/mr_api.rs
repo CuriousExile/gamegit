@@ -339,3 +339,284 @@ async fn score_endpoint_never_accepts_writes(pool: PgPool) {
     assert_eq!(bob.get(&path).await.0, StatusCode::NOT_FOUND);
 }
 }
+
+// ---------- comments, suggestions, approvals ----------
+
+fn c(n: i64) -> String {
+    format!("{MRS}/{n}/comments")
+}
+
+both_backends! {
+async fn general_and_inline_comments_with_replies(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    s.add_member(&s.bob, Role::Reporter).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    let (st, general) = bob.post(&c(1), json!({"body": "Looks good"})).await;
+    assert_eq!(st, StatusCode::CREATED, "{general}");
+    assert_eq!(general["author"]["username"], "bob");
+    let (st, inline) = a.post(&c(1), json!({"body": "Why 2?", "path": "src/lib.rs", "side": "new", "line": 6})).await;
+    assert_eq!(st, StatusCode::CREATED, "{inline}");
+    assert_eq!(inline["context"], "\npub fn b(x: u8) -> u8 {\n    if x > 2 { x } else { 0 }");
+    assert_eq!(inline["outdated"], false);
+    let (st, reply) = bob.post(&c(1), json!({"body": "Because.", "parent_id": inline["id"]})).await;
+    assert_eq!(st, StatusCode::CREATED, "{reply}");
+    let (st, bad) = bob.post(&c(1), json!({"body": "x", "parent_id": inline["id"], "path": "src/lib.rs", "side": "new", "line": 6})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "replies carry no anchor: {bad}");
+    assert_eq!(bob.post(&c(1), json!({"body": "  "})).await.0, StatusCode::BAD_REQUEST);
+    let (_, all) = a.get(&c(1)).await;
+    assert_eq!(all.as_array().unwrap().len(), 3);
+    // Edit is author-only; delete by author or maintainer.
+    let gid = general["id"].as_i64().unwrap();
+    assert_eq!(a.patch(&format!("{}/{gid}", c(1)), json!({"body": "hijack"})).await.0, StatusCode::FORBIDDEN);
+    let (st, edited) = bob.patch(&format!("{}/{gid}", c(1)), json!({"body": "Looks great"})).await;
+    assert_eq!((st, edited["body"].as_str()), (StatusCode::OK, Some("Looks great")));
+    assert!(edited["edited_at"].is_string());
+    let rid = reply["id"].as_i64().unwrap();
+    assert_eq!(a.delete(&format!("{}/{rid}", c(1))).await.0, StatusCode::NO_CONTENT);
+    let (_, all) = a.get(&c(1)).await;
+    let gone = all.as_array().unwrap().iter().find(|x| x["id"] == rid).unwrap();
+    assert_eq!((gone["deleted"].as_bool(), gone["body"].as_str()), (Some(true), Some("")));
+}
+}
+
+both_backends! {
+async fn inline_anchor_must_exist_in_diff(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    for bad in [
+        json!({"body": "x", "path": "src/lib.rs", "side": "new", "line": 99}),
+        json!({"body": "x", "path": "src/nope.rs", "side": "new", "line": 1}),
+        json!({"body": "x", "path": "src/lib.rs", "side": "old", "line": 7}),
+        json!({"body": "x", "path": "src/lib.rs", "side": "sideways", "line": 1}),
+        json!({"body": "x", "path": "src/lib.rs", "side": "new"}),
+        json!({"body": "x", "path": "src/lib.rs", "side": "new", "line": 6, "line_start": 7}),
+        json!({"body": "x", "path": "../etc", "side": "new", "line": 1}),
+    ] {
+        let (st, body) = a.post(&c(1), bad.clone()).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{bad} → {body}");
+    }
+    // Context lines of the diff count, on both sides.
+    assert_eq!(a.post(&c(1), json!({"body": "x", "path": "src/lib.rs", "side": "old", "line": 3})).await.0, StatusCode::CREATED);
+    assert_eq!(a.post(&c(1), json!({"body": "x", "path": "src/lib.rs", "side": "new", "line": 7, "line_start": 5})).await.0, StatusCode::CREATED);
+}
+}
+
+both_backends! {
+async fn reply_to_reply_is_400(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    let (_, root) = a.post(&c(1), json!({"body": "root"})).await;
+    let (_, reply) = a.post(&c(1), json!({"body": "r", "parent_id": root["id"]})).await;
+    assert_eq!(a.post(&c(1), json!({"body": "rr", "parent_id": reply["id"]})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(a.post(&c(1), json!({"body": "rr", "parent_id": 999_999})).await.0, StatusCode::BAD_REQUEST);
+}
+}
+
+both_backends! {
+async fn comment_ids_are_scoped_to_mr(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    let (_, guild_comment) = a.post(&c(1), json!({"body": "in guild"})).await;
+    // A second project with its own MR #1.
+    a.post("/projects", json!({"slug": "other", "name": "Other"})).await;
+    a.post("/projects/other/repos", json!({"name": "keep"})).await;
+    let url = s.url("alice", ALICE_PW, "other/keep.git");
+    git_ok(&w, &["push", "-q", &url, "main", "feature"]).await;
+    let other = "/projects/other/repos/keep/mrs";
+    let (st, _) = a.post(other, json!({"title": "t", "source_branch": "feature", "target_branch": "main"})).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let id = guild_comment["id"].as_i64().unwrap();
+    let foreign = format!("{other}/1/comments/{id}");
+    assert_eq!(a.patch(&foreign, json!({"body": "x"})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(a.delete(&foreign).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(a.post(&format!("{foreign}/resolve"), json!({"resolved": true})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(a.post(&format!("{foreign}/apply"), json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(a.post(&format!("{other}/1/comments"), json!({"body": "x", "parent_id": id})).await.0, StatusCode::BAD_REQUEST);
+    let (_, list) = a.get(&format!("{other}/1/comments")).await;
+    assert_eq!(list, json!([]));
+}
+}
+
+both_backends! {
+async fn outdated_after_line_changes(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    a.post(&c(1), json!({"body": "x", "path": "src/lib.rs", "side": "new", "line": 6})).await;
+    // Touching another file keeps it current.
+    commit_files(&w, &[("other.rs", b"fn o() {}\n")], "other").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    assert_eq!(a.get(&c(1)).await.1[0]["outdated"], false);
+    commit_files(&w, &[("src/lib.rs", b"pub fn a() -> u8 {\n    1\n}\n\npub fn b(x: u8) -> u8 {\n    x\n}\n")], "change b").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    assert_eq!(a.get(&c(1)).await.1[0]["outdated"], true);
+}
+}
+
+both_backends! {
+async fn resolve_thread_permissions(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    s.add_member(&s.bob, Role::Developer).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    let carol = mk_user(&s.store, "carol", "pw-carol-123", false).await;
+    s.add_member(&carol, Role::Developer).await;
+    let carol = Api::login(&s, "carol", "pw-carol-123").await;
+    // bob opens the MR; carol comments; alice (owner) is a maintainer.
+    assert_eq!(open_mr(&bob, "feature").await.0, StatusCode::CREATED);
+    let (_, root) = carol.post(&c(1), json!({"body": "fix this"})).await;
+    let (_, reply) = bob.post(&c(1), json!({"body": "ok", "parent_id": root["id"]})).await;
+    let r = |id: &Value| format!("{}/{}/resolve", c(1), id);
+    assert_eq!(bob.post(&r(&reply["id"]), json!({"resolved": true})).await.0, StatusCode::BAD_REQUEST, "replies are not threads");
+    let dave = mk_user(&s.store, "dave", "pw-dave-123", false).await;
+    s.add_member(&dave, Role::Developer).await;
+    let dave = Api::login(&s, "dave", "pw-dave-123").await;
+    assert_eq!(dave.post(&r(&root["id"]), json!({"resolved": true})).await.0, StatusCode::FORBIDDEN);
+    for who in [&bob, &carol, &a] {
+        let (st, body) = who.post(&r(&root["id"]), json!({"resolved": true})).await;
+        assert_eq!(st, StatusCode::OK, "{body}");
+        assert_eq!(body["resolved"], true);
+    }
+}
+}
+
+fn suggestion(lines: &str) -> String {
+    format!("Try this:\n```suggestion\n{lines}\n```\n")
+}
+
+both_backends! {
+async fn apply_suggestion_commits_to_source(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    let (st, com) = a
+        .post(&c(1), json!({"body": suggestion("    if x > 3 { x * 2 } else { 0 }"), "path": "src/lib.rs", "side": "new", "line": 6}))
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(com["suggestion"]["lines"], json!(["    if x > 3 { x * 2 } else { 0 }"]));
+    let (st, applied) = a.post(&format!("{}/{}/apply", c(1), com["id"]), json!({"head_oid": mr["head_oid"]})).await;
+    assert_eq!(st, StatusCode::OK, "{applied}");
+    let new_head = applied["suggestion"]["applied_oid"].as_str().unwrap().to_string();
+    let (_, mr2) = a.get(&format!("{MRS}/1")).await;
+    assert_eq!(mr2["head_oid"], new_head);
+    git_ok(&w, &["pull", "-q", &url, "feature"]).await;
+    assert_eq!(git_ok(&w, &["rev-parse", "HEAD"]).await.trim(), new_head);
+    assert_eq!(
+        std::fs::read_to_string(w.join("src/lib.rs")).unwrap(),
+        "pub fn a() -> u8 {\n    1\n}\n\npub fn b(x: u8) -> u8 {\n    if x > 3 { x * 2 } else { 0 }\n}\n"
+    );
+    let msg = git_ok(&w, &["log", "-1", "--format=%an <%ae>%n%B"]).await;
+    assert!(msg.starts_with("alice <alice@example.test>\nApply suggestion to src/lib.rs"), "{msg}");
+    assert!(msg.contains("guild/castle!1"));
+    git_ok(&s.repo_path(), &["fsck", "--strict"]).await;
+    // Applying twice is refused (the comment is now outdated and applied).
+    assert_eq!(a.post(&format!("{}/{}/apply", c(1), com["id"]), json!({})).await.0, StatusCode::CONFLICT);
+}
+}
+
+both_backends! {
+async fn apply_suggestion_keeps_crlf_and_ranges(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    git_ok(&w, &["config", "core.autocrlf", "false"]).await;
+    commit_files(&w, &[("win.txt", b"one\r\ntwo\r\nthree\r\nfour")], "crlf").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    let (_, com) = a
+        .post(&c(1), json!({"body": suggestion("TWO\nTHREE\nextra"), "path": "win.txt", "side": "new", "line": 3, "line_start": 2}))
+        .await;
+    let (st, body) = a.post(&format!("{}/{}/apply", c(1), com["id"]), json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    git_ok(&w, &["pull", "-q", &url, "feature"]).await;
+    assert_eq!(std::fs::read(w.join("win.txt")).unwrap(), b"one\r\nTWO\r\nTHREE\r\nextra\r\nfour");
+}
+}
+
+both_backends! {
+async fn apply_suggestion_on_stale_head_is_409(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    let (_, com) = a
+        .post(&c(1), json!({"body": suggestion("    0"), "path": "src/lib.rs", "side": "new", "line": 6}))
+        .await;
+    commit_files(&w, &[("other.rs", b"fn o() {}\n")], "other").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    let (st, body) = a.post(&format!("{}/{}/apply", c(1), com["id"]), json!({"head_oid": mr["head_oid"]})).await;
+    assert_eq!((st, body["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("head_moved")));
+    // Without a suggestion block there is nothing to apply.
+    let (_, plain) = a.post(&c(1), json!({"body": "no block", "path": "src/lib.rs", "side": "new", "line": 6})).await;
+    assert_eq!(a.post(&format!("{}/{}/apply", c(1), plain["id"]), json!({})).await.0, StatusCode::BAD_REQUEST);
+    // Reporters cannot apply.
+    s.add_member(&s.bob, Role::Reporter).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    assert_eq!(bob.post(&format!("{}/{}/apply", c(1), com["id"]), json!({})).await.0, StatusCode::FORBIDDEN);
+}
+}
+
+both_backends! {
+async fn author_cannot_approve_own_mr(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    let (st, body) = a.post(&format!("{MRS}/1/approve"), json!({})).await;
+    assert_eq!((st, body["error"]["code"].as_str()), (StatusCode::FORBIDDEN, Some("own_mr")));
+    s.add_member(&s.bob, Role::Developer).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    let (st, mr) = bob.post(&format!("{MRS}/1/approve"), json!({})).await;
+    assert_eq!(st, StatusCode::OK, "{mr}");
+    assert!(mr["mergeability"]["can_merge"].as_bool().unwrap(), "{mr}");
+    assert_eq!(mr["approvals"][0]["user"]["username"], "bob");
+    let (st, mr) = bob.delete(&format!("{MRS}/1/approve")).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mr["approvals"], json!([]));
+}
+}
+
+both_backends! {
+async fn new_head_makes_approvals_stale(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    s.add_member(&s.bob, Role::Developer).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    bob.post(&format!("{MRS}/1/approve"), json!({})).await;
+    commit_files(&w, &[("sneaky.rs", b"fn s() {}\n")], "sneaky").await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    let (_, mr) = a.get(&format!("{MRS}/1")).await;
+    assert_eq!(mr["approvals"][0]["stale"], true);
+    let b = &mr["mergeability"]["blockers"][0];
+    assert_eq!((b["kind"].as_str(), b["have"].as_i64()), (Some("approvals"), Some(0)));
+}
+}
+
+both_backends! {
+async fn reporter_cannot_approve(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    s.add_member(&s.bob, Role::Reporter).await;
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    assert_eq!(bob.post(&format!("{MRS}/1/approve"), json!({})).await.0, StatusCode::FORBIDDEN);
+    a.patch(&format!("{MRS}/1"), json!({"state": "closed"})).await;
+    s.add_member(&s.bob, Role::Developer).await;
+    assert_eq!(bob.post(&format!("{MRS}/1/approve"), json!({})).await.0, StatusCode::CONFLICT, "closed MRs can't be approved");
+}
+}
