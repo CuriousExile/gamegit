@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
 pub use chrono;
+pub use ledger::{Account, AccountKind, LedgerLine, NewTxn, TxnKind};
 pub use sqlx::PgPool as Pool;
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +18,9 @@ pub enum StoreError {
     /// The request violates a rule the database layer enforces (400-class).
     #[error("invalid: {0}")]
     Invalid(String),
+    /// A debit would overdraw an account that may not go negative (R10).
+    #[error("insufficient gold in {account}")]
+    InsufficientFunds { account: String },
     #[error("migration: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
@@ -279,7 +283,9 @@ pub struct ProjectSettings {
 }
 
 mod approvals;
+pub mod audit;
 mod comments;
+pub mod ledger;
 mod merge_requests;
 mod projects;
 mod ref_log;
