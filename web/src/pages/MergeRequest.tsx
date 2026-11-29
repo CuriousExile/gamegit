@@ -176,7 +176,7 @@ function Changes({ slug, name, mr, comments, me }: { slug: string; name: string;
   return (
     <>
       <div className="row">
-        <span className="notice-line">{diff.data ? `${diff.data.files.length} files changed` : ''}</span>
+        <span className="notice-line">{diff.data ? `${diff.data.files.length} ${diff.data.files.length === 1 ? 'file' : 'files'} changed` : ''}</span>
         <span className="grow" />
         <DiffModeToggle />
       </div>
