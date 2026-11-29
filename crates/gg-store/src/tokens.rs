@@ -16,7 +16,7 @@ impl Store {
     pub async fn token_user(&self, token_hash: &[u8]) -> Result<Option<User>> {
         Ok(sqlx::query_as::<_, User>(
             "WITH t AS (UPDATE access_tokens SET last_used_at = now() WHERE token_hash = $1 RETURNING user_id)
-             SELECT u.id, u.username, u.email, u.display_name, u.password_hash, u.is_admin, u.created_at
+             SELECT u.id, u.username, u.email, u.display_name, u.password_hash, u.is_admin, u.created_at, u.manager_id
              FROM t JOIN users u ON u.id = t.user_id",
         )
         .bind(token_hash)

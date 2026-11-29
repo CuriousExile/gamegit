@@ -4,6 +4,7 @@ mod admin;
 pub mod code;
 pub mod comments;
 pub mod mrs;
+pub mod people;
 mod projects;
 mod repos;
 mod session;
@@ -12,7 +13,7 @@ mod tokens;
 
 use axum::{
     Router,
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
 };
 use chrono::{DateTime, Utc};
 use gg_store::{Project, Role, User};
@@ -95,7 +96,12 @@ pub fn routes() -> Router<AppState> {
             "/projects/{slug}/settings",
             get(settings::show).put(settings::update),
         )
-        .route("/admin/users", post(admin::create_user))
+        .route(
+            "/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route("/admin/users/{id}/manager", put(admin::set_manager))
+        .route("/guilds", get(people::guilds))
         .fallback(|| async { ApiError::not_found() });
     Router::new().nest("/api/v1", v1)
 }

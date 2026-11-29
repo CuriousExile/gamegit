@@ -1,6 +1,7 @@
 use crate::{NewUser, Result, Store, User};
 
-const COLS: &str = "id, username, email, display_name, password_hash, is_admin, created_at";
+pub(crate) const COLS: &str =
+    "id, username, email, display_name, password_hash, is_admin, created_at, manager_id";
 
 impl Store {
     pub async fn create_user(&self, u: NewUser) -> Result<User> {
