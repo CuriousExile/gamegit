@@ -2,6 +2,7 @@
 
 mod admin;
 pub mod code;
+pub mod comments;
 pub mod mrs;
 mod projects;
 mod repos;
@@ -10,7 +11,7 @@ mod tokens;
 
 use axum::{
     Router,
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use chrono::{DateTime, Utc};
 use gg_store::{Project, Role, User};
@@ -64,6 +65,26 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/projects/{slug}/repos/{name}/mrs/{number}/score",
             get(mrs::score),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/comments",
+            get(comments::list).post(comments::create),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/comments/{id}",
+            patch(comments::edit).delete(comments::remove),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/comments/{id}/resolve",
+            post(comments::resolve),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/comments/{id}/apply",
+            post(comments::apply),
+        )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/approve",
+            post(comments::approve).delete(comments::unapprove),
         )
         .route("/admin/users", post(admin::create_user))
         .fallback(|| async { ApiError::not_found() });

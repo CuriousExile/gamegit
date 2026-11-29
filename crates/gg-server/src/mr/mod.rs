@@ -365,3 +365,114 @@ pub async fn mergeability(
         conflicts: conflict_paths,
     })
 }
+
+/// The lines of the single ```` ```suggestion ```` block in `body` (`None` for zero or several).
+pub fn parse_suggestion(body: &str) -> Option<Vec<String>> {
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    let mut current: Option<Vec<String>> = None;
+    for line in body.split('\n') {
+        let l = line.trim_end_matches('\r');
+        match &mut current {
+            None if l.trim() == "```suggestion" => current = Some(Vec::new()),
+            Some(lines) if l.trim() == "```" => {
+                blocks.push(std::mem::take(lines));
+                current = None;
+            }
+            Some(lines) => lines.push(l.to_string()),
+            None => {}
+        }
+    }
+    if blocks.len() == 1 && current.is_none() {
+        blocks.pop()
+    } else {
+        None
+    }
+}
+
+/// Replaces lines `start..=end` (1-based) of `content` with `replacement`, keeping the file's
+/// line endings (`\r\n` if it uses them) and whether it ends with a newline.
+pub fn apply_lines(
+    content: &[u8],
+    start: usize,
+    end: usize,
+    replacement: &[String],
+) -> Option<Vec<u8>> {
+    let final_newline = content.ends_with(b"\n");
+    let body = if final_newline {
+        &content[..content.len() - 1]
+    } else {
+        content
+    };
+    let mut lines: Vec<Vec<u8>> = if content.is_empty() {
+        Vec::new()
+    } else {
+        body.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect()
+    };
+    if start == 0 || start > end || end > lines.len() {
+        return None;
+    }
+    let crlf = lines.iter().any(|l| l.ends_with(b"\r"));
+    let last_has_cr = lines.last().is_some_and(|l| l.ends_with(b"\r"));
+    let touches_last = end == lines.len();
+    let n = replacement.len();
+    let new: Vec<Vec<u8>> = replacement
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut v = r.as_bytes().to_vec();
+            let is_last_of_file = touches_last && i + 1 == n;
+            if crlf && (!is_last_of_file || last_has_cr || final_newline) {
+                v.push(b'\r');
+            }
+            v
+        })
+        .collect();
+    lines.splice(start - 1..end, new);
+    let mut out = lines.join(&b'\n');
+    if final_newline && !lines.is_empty() {
+        out.push(b'\n');
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggestion_needs_exactly_one_block() {
+        assert_eq!(
+            parse_suggestion("a\n```suggestion\nx\r\ny\n```\n"),
+            Some(vec!["x".into(), "y".into()])
+        );
+        assert_eq!(parse_suggestion("```suggestion\n```"), Some(vec![]));
+        assert_eq!(parse_suggestion("no block"), None);
+        assert_eq!(
+            parse_suggestion("```suggestion\nx\n```\n```suggestion\ny\n```"),
+            None
+        );
+        assert_eq!(parse_suggestion("```suggestion\nunterminated"), None);
+        assert_eq!(parse_suggestion("```rust\nx\n```"), None);
+    }
+
+    #[test]
+    fn apply_lines_keeps_endings() {
+        let r = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            apply_lines(b"a\nb\nc\n", 2, 2, &r(&["B"])).unwrap(),
+            b"a\nB\nc\n"
+        );
+        assert_eq!(
+            apply_lines(b"a\nb\nc", 3, 3, &r(&["C", "D"])).unwrap(),
+            b"a\nb\nC\nD"
+        );
+        assert_eq!(
+            apply_lines(b"a\r\nb\r\n", 1, 2, &r(&["x"])).unwrap(),
+            b"x\r\n"
+        );
+        assert_eq!(apply_lines(b"a\r\nb", 2, 2, &r(&["y"])).unwrap(), b"a\r\ny");
+        assert_eq!(apply_lines(b"a\nb\n", 1, 1, &r(&[])).unwrap(), b"b\n");
+        assert!(apply_lines(b"a\n", 2, 2, &r(&["x"])).is_none());
+        assert!(apply_lines(b"a\n", 0, 1, &r(&["x"])).is_none());
+    }
+}
