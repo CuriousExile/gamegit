@@ -343,6 +343,68 @@ pub fn update_ref(
     }
 }
 
+/// Replaces the existing blob at `path` below `tree` (mode kept) and writes the
+/// changed trees; returns the new root tree.
+pub fn write_file(
+    repo: &Repository,
+    tree: ObjectId,
+    path: &str,
+    content: &[u8],
+) -> Result<ObjectId, GitError> {
+    let parts = gg_backend::path_components(path)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| bad(format!("invalid path {path:?}")))?;
+    fn rec(
+        repo: &Repository,
+        tree: ObjectId,
+        parts: &[&str],
+        content: &[u8],
+    ) -> Result<ObjectId, GitError> {
+        let mut entries = match repo.odb.read(&tree)? {
+            Some((ObjectKind::Tree, data)) => crate::object::parse_tree(&data)?,
+            _ => return Err(bad(format!("{tree} is not a tree"))),
+        };
+        let e = entries
+            .iter_mut()
+            .find(|e| e.name == parts[0].as_bytes())
+            .ok_or_else(|| bad(format!("no such file: {}", parts[0])))?;
+        if parts.len() == 1 {
+            if e.is_tree() || e.is_gitlink() {
+                return Err(bad(format!("{} is not a file", parts[0])));
+            }
+            e.oid = repo.odb.write_loose(ObjectKind::Blob, content)?;
+        } else {
+            if !e.is_tree() {
+                return Err(bad(format!("{} is not a directory", parts[0])));
+            }
+            e.oid = rec(repo, e.oid, &parts[1..], content)?;
+        }
+        repo.odb
+            .write_loose(ObjectKind::Tree, &crate::object::write_tree(&entries))
+    }
+    if parts.len() > crate::diff::MAX_TREE_DEPTH {
+        return Err(bad("path too deep"));
+    }
+    rec(repo, crate::diff::tree_of(repo, tree)?, &parts, content)
+}
+
+/// Compare-and-swap delete of one ref.
+pub fn delete_ref(repo: &Repository, name: &str, old: ObjectId) -> Result<(), GitError> {
+    let res = repo.refs.transaction(
+        &[RefUpdate {
+            name: name.to_string(),
+            old: Some(old),
+            new: None,
+        }],
+        true,
+    );
+    match res.into_iter().next().expect("one result") {
+        Ok(()) => Ok(()),
+        Err(RefError::Io(e)) => Err(GitError::Process(e)),
+        Err(e) => Err(GitError::Protocol(format!("cannot delete {name}: {e}"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

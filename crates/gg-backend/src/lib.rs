@@ -104,6 +104,171 @@ pub struct Signature {
     pub offset_minutes: i32,
 }
 
+/// A parsed commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitInfo {
+    pub id: ObjectId,
+    pub tree: ObjectId,
+    pub parents: Vec<ObjectId>,
+    pub author: Signature,
+    pub committer: Signature,
+    /// Commit message, lossily decoded as UTF-8.
+    pub message: String,
+}
+
+/// What a tree entry points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryKind {
+    Blob,
+    Tree,
+    /// A gitlink (mode 160000): a commit in another repository.
+    Submodule,
+}
+
+impl EntryKind {
+    pub fn of_mode(mode: u32) -> EntryKind {
+        match mode {
+            0o040000 => EntryKind::Tree,
+            0o160000 => EntryKind::Submodule,
+            _ => EntryKind::Blob,
+        }
+    }
+}
+
+/// One entry of a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeItem {
+    /// Lossily decoded as UTF-8.
+    pub name: String,
+    pub mode: u32,
+    pub oid: ObjectId,
+    pub kind: EntryKind,
+}
+
+/// A blob or submodule at a full path inside a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub path: String,
+    pub mode: u32,
+    pub oid: ObjectId,
+}
+
+/// The (already peeled) object id for a 40-hex string, if it is well formed.
+pub fn parse_full_oid(rev: &str) -> Option<ObjectId> {
+    if rev.len() == 40 {
+        rev.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// Splits a repository path into components; `None` if any is empty, `.` or `..`.
+pub fn path_components(path: &str) -> Option<Vec<&str>> {
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('\0'))
+    {
+        return None;
+    }
+    Some(parts)
+}
+
+/// `git check-ref-format` rules for names under `refs/`.
+pub fn check_ref_name(name: &str) -> bool {
+    if !name.starts_with("refs/")
+        || name.ends_with('/')
+        || name.ends_with('.')
+        || name.contains("..")
+        || name.contains("@{")
+    {
+        return false;
+    }
+    if name
+        .chars()
+        .any(|c| (c as u32) < 0x20 || c == '\u{7f}' || " ~^:?*[\\".contains(c))
+    {
+        return false;
+    }
+    name.split('/').all(|part| {
+        !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock") && part != "@"
+    })
+}
+
+/// Parses `Name <email> <seconds> <±hhmm>`; unparsable parts become empty / zero.
+pub fn parse_signature(raw: &[u8]) -> Signature {
+    let s = String::from_utf8_lossy(raw);
+    let (lt, gt) = (s.find('<'), s.rfind('>'));
+    let (name, email, rest) = match (lt, gt) {
+        (Some(l), Some(g)) if l < g => (s[..l].trim(), &s[l + 1..g], s[g + 1..].trim()),
+        _ => (s.trim(), "", ""),
+    };
+    let mut parts = rest.split_whitespace();
+    let time = parts.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+    let offset_minutes = parts
+        .next()
+        .and_then(|tz| {
+            let (sign, digits) = match tz.as_bytes().first()? {
+                b'+' => (1, &tz[1..]),
+                b'-' => (-1, &tz[1..]),
+                _ => return None,
+            };
+            if digits.len() != 4 {
+                return None;
+            }
+            let v: i32 = digits.parse().ok()?;
+            Some(sign * (v / 100 * 60 + v % 100))
+        })
+        .unwrap_or(0);
+    Signature {
+        name: name.to_string(),
+        email: email.to_string(),
+        time,
+        offset_minutes,
+    }
+}
+
+/// Parses a raw commit object (as stored, without the `commit <len>` header).
+pub fn parse_commit_info(id: ObjectId, data: &[u8]) -> Result<CommitInfo, GitError> {
+    let bad = || GitError::Protocol(format!("malformed commit {id}"));
+    let split = data
+        .windows(2)
+        .position(|w| w == b"\n\n")
+        .map(|i| (i, i + 2))
+        .unwrap_or((data.len(), data.len()));
+    let (head, message) = (&data[..split.0], &data[split.1..]);
+    let (mut tree, mut parents, mut author, mut committer) = (None, Vec::new(), None, None);
+    for line in head.split(|&b| b == b'\n') {
+        let Some(sp) = line.iter().position(|&b| b == b' ') else {
+            continue;
+        };
+        let (key, value) = (&line[..sp], &line[sp + 1..]);
+        let oid = || {
+            std::str::from_utf8(value)
+                .ok()
+                .and_then(|v| v.parse::<ObjectId>().ok())
+        };
+        match key {
+            b"tree" if tree.is_none() => tree = Some(oid().ok_or_else(bad)?),
+            b"parent" => parents.push(oid().ok_or_else(bad)?),
+            b"author" if author.is_none() => author = Some(parse_signature(value)),
+            b"committer" if committer.is_none() => committer = Some(parse_signature(value)),
+            _ => {}
+        }
+    }
+    Ok(CommitInfo {
+        id,
+        tree: tree.ok_or_else(bad)?,
+        parents,
+        author: author.ok_or_else(bad)?,
+        committer: committer.ok_or_else(bad)?,
+        message: String::from_utf8_lossy(message).into_owned(),
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
     UploadPack,
@@ -191,6 +356,42 @@ pub trait GitBackend: Send + Sync {
         old: Option<ObjectId>,
         new: ObjectId,
     ) -> Result<(), GitError>;
+    /// Commit id for `rev`: a full 40-hex commit id, a full ref name, a branch name or a tag
+    /// name (annotated tags peeled), tried in that order. `None` if nothing names a commit.
+    async fn resolve(&self, repo: &Path, rev: &str) -> Result<Option<ObjectId>, GitError>;
+    /// A commit; `NotFound` if missing or not a commit.
+    async fn read_commit(&self, repo: &Path, id: ObjectId) -> Result<CommitInfo, GitError>;
+    /// `git rev-list include ^exclude [-- path]` in git's default order, paged.
+    async fn log(
+        &self,
+        repo: &Path,
+        include: ObjectId,
+        exclude: Option<ObjectId>,
+        path: Option<&str>,
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<CommitInfo>, GitError>;
+    /// Entries of a tree in git order.
+    async fn read_tree(&self, repo: &Path, tree: ObjectId) -> Result<Vec<TreeItem>, GitError>;
+    /// The entry at `path` in a commit's tree (`""` = the root tree itself).
+    async fn lookup_path(
+        &self,
+        repo: &Path,
+        commit: ObjectId,
+        path: &str,
+    ) -> Result<Option<TreeItem>, GitError>;
+    /// All blobs and submodules below a tree, sorted by path.
+    async fn list_files(&self, repo: &Path, tree: ObjectId) -> Result<Vec<FileEntry>, GitError>;
+    /// Replaces the existing blob at `path` (mode kept); returns the new root tree.
+    async fn write_file(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        path: &str,
+        content: &[u8],
+    ) -> Result<ObjectId, GitError>;
+    /// Compare-and-swap delete of a ref.
+    async fn delete_ref(&self, repo: &Path, name: &str, old: ObjectId) -> Result<(), GitError>;
     /// Stateless-RPC request/response, streamed in both directions.
     async fn serve(
         &self,

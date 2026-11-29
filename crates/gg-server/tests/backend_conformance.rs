@@ -361,3 +361,286 @@ async fn commit_tree_and_update_ref_create_merge_commit() {
     );
     git(w, &["fsck", "--strict"]);
 }
+
+// ---------- browse API ----------
+
+fn git_t(dir: &Path, t: i64, args: &[&str]) -> String {
+    let date = format!("{t} +0100");
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=T",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+        ])
+        .args(args)
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit_t(dir: &Path, t: i64, m: &str) -> ObjectId {
+    git_t(dir, t, &["add", "-A"]);
+    git_t(dir, t, &["commit", "-q", "--allow-empty", "-m", m]);
+    git_t(dir, t, &["rev-parse", "HEAD"]).parse().unwrap()
+}
+
+const UNI: &str = "dir with space/ünï.rs";
+
+/// Twelve commits on `main` with distinct dates, `feature/x` merged back with a merge
+/// commit, two commits with equal timestamps on different branches, tags, odd paths,
+/// a binary file and a submodule entry.
+fn browse_repo() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = tmp.path().join("w");
+    std::fs::create_dir(&w).unwrap();
+    git_t(&w, 0, &["init", "-q"]);
+    let t0 = 1_700_000_000;
+    write(&w, UNI, "fn a() {}\n");
+    write(&w, "-dash.rs", "fn dash() {}\n");
+    std::fs::write(w.join("bin.dat"), b"\x00\x01\x02binary\x00").unwrap();
+    write(&w, "src/lib.rs", "pub fn lib() {}\n");
+    commit_t(&w, t0, "c1 initial");
+    for i in 2..=4 {
+        write(&w, "src/lib.rs", &format!("pub fn lib() {{}}\n// {i}\n"));
+        if i == 3 {
+            write(&w, UNI, "fn a() {}\nfn b() {}\n");
+        }
+        commit_t(&w, t0 + i * 100, &format!("c{i}"));
+    }
+    git_t(&w, t0, &["tag", "light"]);
+    git_t(&w, t0 + 450, &["checkout", "-q", "-b", "feature/x"]);
+    write(&w, UNI, "fn a() {}\nfn b() {}\nfn feature() {}\n");
+    commit_t(&w, t0 + 500, "f1 feature edits unicode file");
+    write(&w, "feature.rs", "fn f() {}\n");
+    commit_t(&w, t0 + 700, "f2 same time as c6");
+    git_t(&w, t0, &["checkout", "-q", "main"]);
+    write(&w, "src/main.rs", "fn main() {}\n");
+    commit_t(&w, t0 + 600, "c5");
+    git_t(&w, t0 + 600, &["tag", "-a", "v1", "-m", "release one"]);
+    write(&w, "src/main.rs", "fn main() { lib(); }\n");
+    commit_t(&w, t0 + 700, "c6 same time as f2");
+    git_t(
+        &w,
+        t0 + 800,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "c7 merge feature/x",
+            "feature/x",
+        ],
+    );
+    let blob = git_t(&w, t0, &["rev-parse", "HEAD:src/lib.rs"]);
+    git_t(
+        &w,
+        t0,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{blob},vendor/sub"),
+        ],
+    );
+    git_t(&w, t0 + 900, &["commit", "-q", "-m", "c8 submodule"]);
+    for i in 9..=12 {
+        // Explicit add: `add -A` would stage the removal of the worktree-less submodule.
+        write(&w, "-dash.rs", &format!("fn dash() {{}}\n// {i}\n"));
+        git_t(&w, 0, &["add", "--", "-dash.rs"]);
+        git_t(&w, t0 + i * 100, &["commit", "-q", "-m", &format!("c{i}")]);
+    }
+    (tmp, w.join(".git"))
+}
+
+fn rev(repo: &Path, r: &str) -> ObjectId {
+    git(repo.parent().unwrap(), &["rev-parse", r])
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn backends_agree_on_resolve() {
+    let (_tmp, repo) = browse_repo();
+    let main = rev(&repo, "main");
+    let blob = rev(&repo, "main:src/lib.rs");
+    let cases: Vec<(String, Option<ObjectId>)> = vec![
+        ("main".into(), Some(main)),
+        ("feature/x".into(), Some(rev(&repo, "feature/x"))),
+        ("v1".into(), Some(rev(&repo, "v1^{commit}"))),
+        ("light".into(), Some(rev(&repo, "light"))),
+        ("refs/heads/main".into(), Some(main)),
+        (main.to_string(), Some(main)),
+        ("nope".into(), None),
+        (blob.to_string(), None),
+        ("main~1".into(), None),
+        ("-dash".into(), None),
+    ];
+    for (name, be) in backends() {
+        for (input, want) in &cases {
+            assert_eq!(
+                &be.resolve(&repo, input).await.unwrap(),
+                want,
+                "{name}: {input}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn backends_agree_on_log() {
+    let (_tmp, repo) = browse_repo();
+    let main = rev(&repo, "main");
+    let ex = rev(&repo, "main~3");
+    let mut results = Vec::new();
+    for (name, be) in backends() {
+        let all = be.log(&repo, main, None, None, 0, 100).await.unwrap();
+        let excl = be.log(&repo, main, Some(ex), None, 0, 100).await.unwrap();
+        let path = be.log(&repo, main, None, Some(UNI), 0, 100).await.unwrap();
+        let page = be.log(&repo, main, None, None, 2, 3).await.unwrap();
+        assert_eq!(all.len(), 14, "{name}");
+        assert_eq!(excl.len(), 3, "{name}");
+        assert_eq!(page.len(), 3, "{name}");
+        assert_eq!(page[0].id, all[2].id, "{name}");
+        results.push((all, excl, path, page));
+    }
+    assert_eq!(results[0], results[1]);
+    // Matches the real git.
+    let want: Vec<String> = git(repo.parent().unwrap(), &["rev-list", "main", "--", UNI])
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let got: Vec<String> = results[1].2.iter().map(|c| c.id.to_string()).collect();
+    assert_eq!(got, want);
+    let c = &results[1].0[0];
+    assert_eq!(c.message, "c12\n");
+    assert_eq!(c.author.time, 1_700_001_200);
+    assert_eq!(c.author.offset_minutes, 60);
+    assert_eq!(c.author.email, "t@example.invalid");
+}
+
+#[tokio::test]
+async fn backends_agree_on_trees_and_paths() {
+    let (_tmp, repo) = browse_repo();
+    let main = rev(&repo, "main");
+    let tree = rev(&repo, "main^{tree}");
+    let mut results = Vec::new();
+    for (name, be) in backends() {
+        let root = be.read_tree(&repo, tree).await.unwrap();
+        let sub = be
+            .lookup_path(&repo, main, "dir with space")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sub.kind, gg_backend::EntryKind::Tree, "{name}");
+        let inner = be.read_tree(&repo, sub.oid).await.unwrap();
+        let file = be.lookup_path(&repo, main, UNI).await.unwrap().unwrap();
+        assert_eq!(file.kind, gg_backend::EntryKind::Blob, "{name}");
+        let rootp = be.lookup_path(&repo, main, "").await.unwrap().unwrap();
+        assert_eq!(rootp.oid, tree, "{name}");
+        let missing = be.lookup_path(&repo, main, "src/nope.rs").await.unwrap();
+        assert!(missing.is_none(), "{name}");
+        let under_file = be.lookup_path(&repo, main, "src/lib.rs/x").await.unwrap();
+        assert!(under_file.is_none(), "{name}");
+        let subm = be
+            .lookup_path(&repo, main, "vendor/sub")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(subm.kind, gg_backend::EntryKind::Submodule, "{name}");
+        let files = be.list_files(&repo, tree).await.unwrap();
+        assert!(
+            files.iter().any(|f| f.path == UNI && f.mode == 0o100644),
+            "{name}"
+        );
+        assert!(
+            files
+                .iter()
+                .any(|f| f.path == "vendor/sub" && f.mode == 0o160000)
+        );
+        let mut sorted = files.clone();
+        sorted.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(files, sorted, "{name}: sorted by path");
+        results.push((root, inner, file, subm, files));
+    }
+    assert_eq!(results[0], results[1]);
+    let names: Vec<&str> = results[0].0.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "-dash.rs",
+            "bin.dat",
+            "dir with space",
+            "feature.rs",
+            "src",
+            "vendor"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn backends_agree_on_write_file() {
+    let (_tmp, repo) = browse_repo();
+    let tree = rev(&repo, "main^{tree}");
+    let mut ids = Vec::new();
+    for (name, be) in backends() {
+        let t = be
+            .write_file(&repo, tree, UNI, "fn changed() {}\n".as_bytes())
+            .await
+            .unwrap();
+        assert!(
+            be.write_file(&repo, tree, "src/missing.rs", b"x")
+                .await
+                .is_err(),
+            "{name}: missing path"
+        );
+        assert!(
+            be.write_file(&repo, tree, "src", b"x").await.is_err(),
+            "{name}: directory"
+        );
+        ids.push(t);
+    }
+    assert_eq!(ids[0], ids[1]);
+    let w = repo.parent().unwrap();
+    assert_eq!(
+        git(w, &["cat-file", "-p", &format!("{}:{UNI}", ids[0])]),
+        "fn changed() {}"
+    );
+    assert_eq!(
+        git(w, &["rev-parse", &format!("{}:src", ids[0])]),
+        git(w, &["rev-parse", "main:src"])
+    );
+    git(w, &["fsck", "--strict"]);
+}
+
+#[tokio::test]
+async fn delete_ref_is_cas() {
+    let (_tmp, repo) = browse_repo();
+    let main = rev(&repo, "main");
+    let feat = rev(&repo, "feature/x");
+    for (name, be) in backends() {
+        let r = format!("refs/heads/del-{name}");
+        be.update_ref(&repo, &r, None, feat).await.unwrap();
+        assert!(
+            be.delete_ref(&repo, &r, main).await.is_err(),
+            "{name}: stale"
+        );
+        assert_eq!(be.resolve(&repo, &r).await.unwrap(), Some(feat), "{name}");
+        be.delete_ref(&repo, &r, feat).await.unwrap();
+        assert_eq!(be.resolve(&repo, &r).await.unwrap(), None, "{name}");
+    }
+}
