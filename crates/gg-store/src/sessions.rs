@@ -20,7 +20,7 @@ impl Store {
 
     pub async fn session_user(&self, token_hash: &[u8]) -> Result<Option<User>> {
         Ok(sqlx::query_as::<_, User>(
-            "SELECT u.id, u.username, u.email, u.display_name, u.password_hash, u.is_admin, u.created_at
+            "SELECT u.id, u.username, u.email, u.display_name, u.password_hash, u.is_admin, u.created_at, u.manager_id
              FROM sessions s JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = $1 AND s.expires_at > now()",
         )

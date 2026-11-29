@@ -25,6 +25,51 @@ pub struct Config {
     pub session_ttl_hours: u32,
     #[serde(default)]
     pub web_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub economy: EconomyConfig,
+}
+
+/// Gold economy constants (spec 6.2, 10).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EconomyConfig {
+    /// Monthly allowance per direct report (N).
+    pub allowance_per_report: i64,
+    /// A manager's budget is topped up to at most this many months of income.
+    pub rollover_months: i64,
+    /// Reviewer share of bounties for new projects, in permille.
+    pub default_reviewer_share_permille: i32,
+    /// Bounties are funded by the mint instead of the manager's budget.
+    pub unlimited_gold: bool,
+}
+
+impl Default for EconomyConfig {
+    fn default() -> Self {
+        EconomyConfig {
+            allowance_per_report: 1000,
+            rollover_months: 3,
+            default_reviewer_share_permille: 100,
+            unlimited_gold: false,
+        }
+    }
+}
+
+impl EconomyConfig {
+    fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.allowance_per_report >= 0,
+            "economy.allowance_per_report must not be negative"
+        );
+        anyhow::ensure!(
+            self.rollover_months >= 1,
+            "economy.rollover_months must be at least 1"
+        );
+        anyhow::ensure!(
+            (0..=1000).contains(&self.default_reviewer_share_permille),
+            "economy.default_reviewer_share_permille must be between 0 and 1000"
+        );
+        Ok(())
+    }
 }
 
 fn default_git_mode() -> GitMode {
@@ -49,6 +94,7 @@ impl Config {
             cfg.database_url = url;
         }
         cfg.public_url = cfg.public_url.trim_end_matches('/').to_string();
+        cfg.economy.validate()?;
         Ok(cfg)
     }
 }
@@ -88,6 +134,51 @@ mod tests {
             Config::from_toml(src, None).unwrap().git_mode,
             GitMode::Native
         );
+    }
+
+    #[test]
+    fn economy_defaults_and_overrides() {
+        let base = r#"
+            listen = "127.0.0.1:3000"
+            public_url = "http://127.0.0.1:3000"
+            data_dir = "./data"
+            database_url = "postgres://x/y"
+        "#;
+        let cfg = Config::from_toml(base, None).unwrap();
+        assert_eq!(cfg.economy.allowance_per_report, 1000);
+        assert_eq!(cfg.economy.rollover_months, 3);
+        assert_eq!(cfg.economy.default_reviewer_share_permille, 100);
+        assert!(!cfg.economy.unlimited_gold);
+        let cfg = Config::from_toml(
+            &format!("{base}\n[economy]\nallowance_per_report = 250\nunlimited_gold = true\n"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(cfg.economy.allowance_per_report, 250);
+        assert_eq!(cfg.economy.rollover_months, 3);
+        assert!(cfg.economy.unlimited_gold);
+    }
+
+    #[test]
+    fn config_rejects_bad_economy() {
+        let base = r#"
+            listen = "127.0.0.1:3000"
+            public_url = "http://127.0.0.1:3000"
+            data_dir = "./data"
+            database_url = "postgres://x/y"
+            [economy]
+        "#;
+        for bad in [
+            "allowance_per_report = -1",
+            "rollover_months = 0",
+            "default_reviewer_share_permille = 1001",
+            "default_reviewer_share_permille = -1",
+        ] {
+            assert!(
+                Config::from_toml(&format!("{base}{bad}\n"), None).is_err(),
+                "{bad} must be rejected"
+            );
+        }
     }
 
     #[test]

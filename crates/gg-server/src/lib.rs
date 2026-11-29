@@ -5,6 +5,7 @@ pub mod auth;
 pub mod code;
 pub mod config;
 pub mod error;
+pub mod game;
 pub mod git_http;
 pub mod mr;
 pub mod score_cli;

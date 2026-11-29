@@ -112,6 +112,7 @@ pub struct User {
     pub password_hash: Option<String>,
     pub is_admin: bool,
     pub created_at: DateTime<Utc>,
+    pub manager_id: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +288,7 @@ pub mod audit;
 mod comments;
 pub mod ledger;
 mod merge_requests;
+mod org;
 mod projects;
 mod ref_log;
 mod repos;
