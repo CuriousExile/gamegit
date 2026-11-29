@@ -9,26 +9,7 @@ pub use gg_backend::{RefEntry, RefUpdate};
 
 use crate::{GitError, ObjectId};
 
-/// `git check-ref-format` rules for names under `refs/`.
-pub fn check_ref_name(name: &str) -> bool {
-    if !name.starts_with("refs/")
-        || name.ends_with('/')
-        || name.ends_with('.')
-        || name.contains("..")
-        || name.contains("@{")
-    {
-        return false;
-    }
-    if name
-        .chars()
-        .any(|c| (c as u32) < 0x20 || c == '\u{7f}' || " ~^:?*[\\".contains(c))
-    {
-        return false;
-    }
-    name.split('/').all(|part| {
-        !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock") && part != "@"
-    })
-}
+pub use gg_backend::check_ref_name;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefError {

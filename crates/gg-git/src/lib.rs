@@ -1,5 +1,6 @@
 //! Native git implementation in git's own on-disk layout.
 
+pub mod browse;
 pub mod diff;
 pub mod index_pack;
 pub mod loose;
@@ -24,7 +25,7 @@ pub use gg_backend::{GitError, ObjectId};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use gg_backend::{BoxRead, GitBackend, RefEntry, Service};
+use gg_backend::{BoxRead, CommitInfo, FileEntry, GitBackend, RefEntry, Service, TreeItem};
 use tokio_util::io::SyncIoBridge;
 
 use crate::repo::Repository;
@@ -132,6 +133,75 @@ impl GitBackend for NativeBackend {
     ) -> Result<(), GitError> {
         let (repo, name) = (repo.to_path_buf(), name.to_string());
         blocking(move || merge::update_ref(&Repository::open(&repo)?, &name, old, new)).await
+    }
+
+    async fn resolve(&self, repo: &Path, rev: &str) -> Result<Option<ObjectId>, GitError> {
+        let (repo, rev) = (repo.to_path_buf(), rev.to_string());
+        blocking(move || browse::resolve(&Repository::open(&repo)?, &rev)).await
+    }
+
+    async fn read_commit(&self, repo: &Path, id: ObjectId) -> Result<CommitInfo, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || browse::read_commit(&Repository::open(&repo)?, id)).await
+    }
+
+    async fn log(
+        &self,
+        repo: &Path,
+        include: ObjectId,
+        exclude: Option<ObjectId>,
+        path: Option<&str>,
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<CommitInfo>, GitError> {
+        let (repo, path) = (repo.to_path_buf(), path.map(str::to_string));
+        blocking(move || {
+            browse::log(
+                &Repository::open(&repo)?,
+                include,
+                exclude,
+                path.as_deref(),
+                skip,
+                limit,
+            )
+        })
+        .await
+    }
+
+    async fn read_tree(&self, repo: &Path, tree: ObjectId) -> Result<Vec<TreeItem>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || browse::read_tree(&Repository::open(&repo)?, tree)).await
+    }
+
+    async fn lookup_path(
+        &self,
+        repo: &Path,
+        commit: ObjectId,
+        path: &str,
+    ) -> Result<Option<TreeItem>, GitError> {
+        let (repo, path) = (repo.to_path_buf(), path.to_string());
+        blocking(move || browse::lookup_path(&Repository::open(&repo)?, commit, &path)).await
+    }
+
+    async fn list_files(&self, repo: &Path, tree: ObjectId) -> Result<Vec<FileEntry>, GitError> {
+        let repo = repo.to_path_buf();
+        blocking(move || browse::list_files(&Repository::open(&repo)?, tree)).await
+    }
+
+    async fn write_file(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        path: &str,
+        content: &[u8],
+    ) -> Result<ObjectId, GitError> {
+        let (repo, path, content) = (repo.to_path_buf(), path.to_string(), content.to_vec());
+        blocking(move || merge::write_file(&Repository::open(&repo)?, tree, &path, &content)).await
+    }
+
+    async fn delete_ref(&self, repo: &Path, name: &str, old: ObjectId) -> Result<(), GitError> {
+        let (repo, name) = (repo.to_path_buf(), name.to_string());
+        blocking(move || merge::delete_ref(&Repository::open(&repo)?, &name, old)).await
     }
 
     async fn maintain(&self, repo: &Path) -> Result<(), GitError> {

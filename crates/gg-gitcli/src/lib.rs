@@ -6,8 +6,9 @@ use std::{
 };
 
 use gg_backend::{
-    BoxRead, ChangedFile, GitBackend, GitError, MergeOutcome, ObjectId, RefEntry, Service,
-    Signature, TreeChange,
+    BoxRead, ChangedFile, CommitInfo, EntryKind, FileEntry, GitBackend, GitError, MergeOutcome,
+    ObjectId, RefEntry, Service, Signature, TreeChange, TreeItem, check_ref_name,
+    parse_commit_info, parse_full_oid, path_components,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -191,12 +192,89 @@ impl GitCliBackend {
             .collect())
     }
 
-    /// Contents of many objects through one `cat-file --batch` process.
+    /// Value of exactly the ref `name` (no DWIM), if it exists.
+    async fn exact_ref(&self, repo: &Path, name: &str) -> Result<Option<ObjectId>, GitError> {
+        let mut c = self.at(repo);
+        c.args(["show-ref", "--verify", "--hash", "--", name]);
+        let out = c.output().await?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+    }
+
+    /// Follows tags to a commit; `None` for anything else or a missing object.
+    async fn peel_commit(&self, repo: &Path, id: ObjectId) -> Result<Option<ObjectId>, GitError> {
+        let mut c = self.at(repo);
+        c.args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+            .arg(format!("{id}^{{commit}}"));
+        let out = c.output().await?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+    }
+
+    async fn commits(&self, repo: &Path, ids: &[ObjectId]) -> Result<Vec<CommitInfo>, GitError> {
+        let hex: Vec<String> = ids.iter().map(ObjectId::to_string).collect();
+        let objs = self.cat_objects(repo, &hex).await?;
+        ids.iter()
+            .zip(objs)
+            .map(|(id, o)| match o {
+                Some((kind, data)) if kind == "commit" => parse_commit_info(*id, &data),
+                _ => Err(GitError::NotFound),
+            })
+            .collect()
+    }
+
+    /// `ls-tree -z` output: `<mode> <type> <oid>\t<path>\0`.
+    fn parse_ls_tree(out: &[u8]) -> Result<Vec<(u32, ObjectId, String)>, GitError> {
+        let mut v = Vec::new();
+        for rec in out.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let tab = rec
+                .iter()
+                .position(|&b| b == b'\t')
+                .ok_or_else(|| GitError::Protocol("bad ls-tree line".into()))?;
+            let meta = String::from_utf8_lossy(&rec[..tab]);
+            let mut parts = meta.split(' ');
+            let (Some(mode), Some(_), Some(oid)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(GitError::Protocol(format!("bad ls-tree line {meta:?}")));
+            };
+            let mode = u32::from_str_radix(mode, 8)
+                .map_err(|_| GitError::Protocol(format!("bad mode {mode}")))?;
+            let oid = oid
+                .parse()
+                .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))?;
+            v.push((
+                mode,
+                oid,
+                String::from_utf8_lossy(&rec[tab + 1..]).into_owned(),
+            ));
+        }
+        Ok(v)
+    }
+
+    /// Contents of many blobs through one `cat-file --batch` process (`None`: missing or not a blob).
     async fn cat_blobs(
         &self,
         repo: &Path,
         oids: &[String],
     ) -> Result<Vec<Option<Vec<u8>>>, GitError> {
+        Ok(self
+            .cat_objects(repo, oids)
+            .await?
+            .into_iter()
+            .map(|o| o.and_then(|(kind, data)| (kind == "blob").then_some(data)))
+            .collect())
+    }
+
+    /// `(type, contents)` of many objects through one `cat-file --batch` process.
+    async fn cat_objects(
+        &self,
+        repo: &Path,
+        oids: &[String],
+    ) -> Result<Vec<Option<(String, Vec<u8>)>>, GitError> {
         if oids.is_empty() {
             return Ok(Vec::new());
         }
@@ -230,7 +308,7 @@ impl GitCliBackend {
             let mut buf = vec![0u8; size + 1];
             out.read_exact(&mut buf).await?;
             buf.pop();
-            blobs.push((parts[1] == "blob").then_some(buf));
+            blobs.push(Some((parts[1].to_string(), buf)));
         }
         writer
             .await
@@ -240,6 +318,33 @@ impl GitCliBackend {
             return Err(GitError::Process(format!("cat-file exited with {status}")));
         }
         Ok(blobs)
+    }
+}
+
+/// A private index file path for one plumbing sequence, removed on drop.
+struct TempIndex(PathBuf);
+
+impl TempIndex {
+    fn new() -> Result<TempIndex, GitError> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let name = format!(
+            "gamegit-index-{}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        Ok(TempIndex(std::env::temp_dir().join(name)))
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.0.with_extension("lock"));
     }
 }
 
@@ -520,6 +625,210 @@ impl GitBackend for GitCliBackend {
         } else {
             Err(GitError::Protocol(format!(
                 "cannot update {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )))
+        }
+    }
+
+    async fn resolve(&self, repo: &Path, rev: &str) -> Result<Option<ObjectId>, GitError> {
+        ensure_repo(repo)?;
+        if let Some(id) = parse_full_oid(rev) {
+            return self.peel_commit(repo, id).await;
+        }
+        for name in [
+            rev.to_string(),
+            format!("refs/heads/{rev}"),
+            format!("refs/tags/{rev}"),
+        ] {
+            if !name.starts_with("refs/") || !check_ref_name(&name) {
+                continue;
+            }
+            if let Some(id) = self.exact_ref(repo, &name).await? {
+                return self.peel_commit(repo, id).await;
+            }
+        }
+        Ok(None)
+    }
+
+    async fn read_commit(&self, repo: &Path, id: ObjectId) -> Result<CommitInfo, GitError> {
+        ensure_repo(repo)?;
+        Ok(self.commits(repo, &[id]).await?.remove(0))
+    }
+
+    async fn log(
+        &self,
+        repo: &Path,
+        include: ObjectId,
+        exclude: Option<ObjectId>,
+        path: Option<&str>,
+        skip: usize,
+        limit: usize,
+    ) -> Result<Vec<CommitInfo>, GitError> {
+        ensure_repo(repo)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut c = self.at(repo);
+        c.args(["--literal-pathspecs", "rev-list"])
+            .arg(format!("--skip={skip}"))
+            .arg(format!("--max-count={limit}"))
+            .arg("--end-of-options")
+            .arg(include.to_string());
+        if let Some(x) = exclude {
+            c.arg(format!("^{x}"));
+        }
+        if let Some(p) = path.filter(|p| !p.is_empty()) {
+            if path_components(p).is_none() {
+                return Err(GitError::Protocol(format!("invalid path {p:?}")));
+            }
+            c.arg("--").arg(p);
+        }
+        let out = self.run(c).await?;
+        let ids: Vec<ObjectId> = String::from_utf8_lossy(&out)
+            .lines()
+            .map(|l| {
+                l.parse()
+                    .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))
+            })
+            .collect::<Result<_, _>>()?;
+        self.commits(repo, &ids).await
+    }
+
+    async fn read_tree(&self, repo: &Path, tree: ObjectId) -> Result<Vec<TreeItem>, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args(["ls-tree", "-z", "--end-of-options", &tree.to_string()]);
+        Ok(Self::parse_ls_tree(&self.run(c).await?)?
+            .into_iter()
+            .map(|(mode, oid, name)| TreeItem {
+                name,
+                mode,
+                oid,
+                kind: EntryKind::of_mode(mode),
+            })
+            .collect())
+    }
+
+    async fn lookup_path(
+        &self,
+        repo: &Path,
+        commit: ObjectId,
+        path: &str,
+    ) -> Result<Option<TreeItem>, GitError> {
+        ensure_repo(repo)?;
+        let parts = path_components(path)
+            .ok_or_else(|| GitError::Protocol(format!("invalid path {path:?}")))?;
+        if parts.is_empty() {
+            let mut c = self.at(repo);
+            c.args(["rev-parse", "--verify", "--end-of-options"])
+                .arg(format!("{commit}^{{tree}}"));
+            let oid = String::from_utf8_lossy(&self.run(c).await?)
+                .trim()
+                .parse()
+                .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))?;
+            return Ok(Some(TreeItem {
+                name: String::new(),
+                mode: 0o40000,
+                oid,
+                kind: EntryKind::Tree,
+            }));
+        }
+        let mut c = self.at(repo);
+        c.args(["--literal-pathspecs", "ls-tree", "-z", "--full-tree"])
+            .arg(commit.to_string())
+            .arg("--")
+            .arg(path);
+        Ok(Self::parse_ls_tree(&self.run(c).await?)?
+            .into_iter()
+            .find(|(_, _, p)| p == path)
+            .map(|(mode, oid, _)| TreeItem {
+                name: parts[parts.len() - 1].to_string(),
+                mode,
+                oid,
+                kind: EntryKind::of_mode(mode),
+            }))
+    }
+
+    async fn list_files(&self, repo: &Path, tree: ObjectId) -> Result<Vec<FileEntry>, GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args([
+            "ls-tree",
+            "-r",
+            "-z",
+            "--full-tree",
+            "--end-of-options",
+            &tree.to_string(),
+        ]);
+        let mut v: Vec<FileEntry> = Self::parse_ls_tree(&self.run(c).await?)?
+            .into_iter()
+            .map(|(mode, oid, path)| FileEntry { path, mode, oid })
+            .collect();
+        v.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(v)
+    }
+
+    async fn write_file(
+        &self,
+        repo: &Path,
+        tree: ObjectId,
+        path: &str,
+        content: &[u8],
+    ) -> Result<ObjectId, GitError> {
+        ensure_repo(repo)?;
+        let entry = self
+            .lookup_path(repo, tree, path)
+            .await?
+            .filter(|e| e.kind == EntryKind::Blob && !path.is_empty())
+            .ok_or_else(|| GitError::Protocol(format!("no such file: {path}")))?;
+        let tmp = TempIndex::new()?;
+        let with_index = |args: &[&str]| {
+            let mut c = self.at(repo);
+            c.env("GIT_INDEX_FILE", &tmp.0).args(args);
+            c
+        };
+        self.run(with_index(&["read-tree", &tree.to_string()]))
+            .await?;
+        let mut c = self.at(repo);
+        c.args(["hash-object", "-w", "--no-filters", "--stdin"])
+            .stdin(Stdio::piped());
+        let mut child = c.spawn()?;
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        let data = content.to_vec();
+        let writer = tokio::spawn(async move {
+            let r = stdin.write_all(&data).await;
+            drop(stdin);
+            r
+        });
+        let out = child.wait_with_output().await?;
+        writer
+            .await
+            .map_err(|e| GitError::Process(e.to_string()))??;
+        if !out.status.success() {
+            return Err(GitError::Process(
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ));
+        }
+        let blob = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let info = format!("{:o},{blob},{path}", entry.mode);
+        self.run(with_index(&["update-index", "--cacheinfo", &info]))
+            .await?;
+        String::from_utf8_lossy(&self.run(with_index(&["write-tree"])).await?)
+            .trim()
+            .parse()
+            .map_err(|e: gg_backend::ParseObjectIdError| GitError::Protocol(e.to_string()))
+    }
+
+    async fn delete_ref(&self, repo: &Path, name: &str, old: ObjectId) -> Result<(), GitError> {
+        ensure_repo(repo)?;
+        let mut c = self.at(repo);
+        c.args(["update-ref", "-d", "--no-deref", name, &old.to_string()]);
+        let out = c.output().await?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(GitError::Protocol(format!(
+                "cannot delete {name}: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             )))
         }
