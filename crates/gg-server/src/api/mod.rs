@@ -61,6 +61,10 @@ pub fn routes() -> Router<AppState> {
             "/projects/{slug}/repos/{name}/mrs/{number}/commits",
             get(mrs::commits),
         )
+        .route(
+            "/projects/{slug}/repos/{name}/mrs/{number}/score",
+            get(mrs::score),
+        )
         .route("/admin/users", post(admin::create_user))
         .fallback(|| async { ApiError::not_found() });
     Router::new().nest("/api/v1", v1)

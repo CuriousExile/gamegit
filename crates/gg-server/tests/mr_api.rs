@@ -240,3 +240,102 @@ async fn close_and_reopen(pool: PgPool) {
     assert_eq!(a.patch(&format!("{MRS}/1"), json!({"title": ""})).await.0, StatusCode::BAD_REQUEST);
 }
 }
+
+/// Polls the score endpoint until the score for `head` is no longer pending.
+pub async fn ready_score(a: &Api, number: i64, head: &str) -> Value {
+    for _ in 0..100 {
+        let (st, s) = a.get(&format!("{MRS}/{number}/score")).await;
+        assert_eq!(st, StatusCode::OK, "{s}");
+        if s["status"] != "pending" && s["head_oid"] == head {
+            return s;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("score for {head} never became ready");
+}
+
+both_backends! {
+async fn preview_score_appears_after_push(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    let score = ready_score(&a, 1, mr["head_oid"].as_str().unwrap()).await;
+    assert_eq!(score["status"], "ready", "{score}");
+    assert_eq!(score["is_final"], false);
+    assert_eq!(score["scorer_version"], gg_score::SCORER_VERSION);
+    let old = git_ok(&w, &["show", "main:src/lib.rs"]).await;
+    let new = git_ok(&w, &["show", "feature:src/lib.rs"]).await;
+    let input = gg_score::ScoreInput {
+        changes: vec![gg_score::FileChange {
+            path: "src/lib.rs".into(),
+            old_path: None,
+            old: Some(old.clone().into_bytes()),
+            new: Some(new.into_bytes()),
+        }],
+        known: gg_score::known_shapes(
+            &[("src/lib.rs".into(), old.into_bytes())],
+            &Default::default(),
+            &gg_score::ScoringProfile::default(),
+        ),
+        ..Default::default()
+    };
+    let want = gg_score::score(&input);
+    assert!(want.total_milli > 0);
+    assert_eq!(score["total_milli"], want.total_milli);
+    assert_eq!(score["points"], want.points());
+    assert_eq!(score["report"]["items"].as_array().unwrap().len(), want.items.len());
+}
+}
+
+both_backends! {
+async fn reformat_only_mr_scores_zero(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    git_ok(&w, &["checkout", "-q", "main"]).await;
+    git_ok(&w, &["checkout", "-q", "-b", "fmt"]).await;
+    let head = commit_files(&w, &[("src/lib.rs", b"pub fn a() -> u8 { 1 }\n")], "reformat").await;
+    git_ok(&w, &["push", "-q", &url, "fmt"]).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    assert_eq!(open_mr(&a, "fmt").await.0, StatusCode::CREATED);
+    let score = ready_score(&a, 1, &head).await;
+    assert_eq!((score["status"].as_str(), score["total_milli"].as_i64()), (Some("ready"), Some(0)), "{score}");
+}
+}
+
+both_backends! {
+async fn new_push_rescores(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, w, url) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    let (_, mr) = open_mr(&a, "feature").await;
+    let first = ready_score(&a, 1, mr["head_oid"].as_str().unwrap()).await;
+    let head2 = commit_files(
+        &w,
+        &[("src/more.rs", b"pub fn c(v: &[u8]) -> usize { if v.is_empty() { return 0; } match v[0] { 0 => 1, _ => count(v) } }\n")],
+        "more",
+    )
+    .await;
+    git_ok(&w, &["push", "-q", &url, "feature"]).await;
+    let second = ready_score(&a, 1, &head2).await;
+    assert_eq!(second["status"], "ready");
+    assert!(second["total_milli"].as_i64() > first["total_milli"].as_i64(), "{first} {second}");
+}
+}
+
+both_backends! {
+async fn score_endpoint_never_accepts_writes(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_t, _w, _) = seeded(&s).await;
+    let a = Api::login(&s, "alice", ALICE_PW).await;
+    open_mr(&a, "feature").await;
+    let path = format!("{MRS}/1/score");
+    let body = json!({"total_milli": 999_999});
+    assert_eq!(a.post(&path, body.clone()).await.0, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(a.put(&path, body.clone()).await.0, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(a.patch(&path, body).await.0, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(a.delete(&path).await.0, StatusCode::METHOD_NOT_ALLOWED);
+    let bob = Api::login(&s, "bob", BOB_PW).await;
+    assert_eq!(bob.get(&path).await.0, StatusCode::NOT_FOUND);
+}
+}

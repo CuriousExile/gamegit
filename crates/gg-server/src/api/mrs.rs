@@ -374,3 +374,90 @@ pub async fn commits(
         .await?;
     Ok(Json(log.into_iter().map(CommitDto::from).collect()))
 }
+
+#[derive(Serialize)]
+pub struct ScoreDto {
+    /// `pending`, `ready`, `failed`, `too_large`, or `none` (merged outside Gamegit).
+    status: String,
+    scorer_version: Option<i32>,
+    base_oid: Option<String>,
+    head_oid: Option<String>,
+    is_final: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_milli: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    points: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl From<gg_store::ScoreRow> for ScoreDto {
+    fn from(r: gg_store::ScoreRow) -> Self {
+        ScoreDto {
+            points: r.total_milli.map(|t| t.saturating_add(500) / 1000),
+            status: r.status,
+            scorer_version: Some(r.scorer_version),
+            base_oid: Some(r.base_oid),
+            head_oid: Some(r.head_oid),
+            is_final: r.is_final,
+            total_milli: r.total_milli,
+            report: r.report,
+            error: r.error,
+        }
+    }
+}
+
+/// The merge request's score: final once merged, otherwise the preview for the current head.
+pub async fn current_score(st: &AppState, m: &MergeRequest) -> Result<ScoreDto, ApiError> {
+    let none = |status: &str| ScoreDto {
+        status: status.into(),
+        scorer_version: Some(gg_score::SCORER_VERSION as i32),
+        base_oid: m.base_oid.clone(),
+        head_oid: Some(m.head_oid.clone()),
+        is_final: m.state == MrState::Merged,
+        total_milli: None,
+        points: None,
+        report: None,
+        error: None,
+    };
+    match m.state {
+        MrState::Merged => Ok(match st.store.final_score(m.id).await? {
+            Some(r) => r.into(),
+            None => none("none"),
+        }),
+        MrState::Closed => Ok(st
+            .store
+            .latest_score(m.id)
+            .await?
+            .map(Into::into)
+            .unwrap_or_else(|| none("none"))),
+        MrState::Open => {
+            let Some(base) = m.base_oid.as_deref() else {
+                return Ok(none("none"));
+            };
+            match st
+                .store
+                .score_for(m.id, base, &m.head_oid, gg_score::SCORER_VERSION as i32)
+                .await?
+            {
+                Some(r) => Ok(r.into()),
+                None => {
+                    st.scoring.enqueue(m.id);
+                    Ok(none("pending"))
+                }
+            }
+        }
+    }
+}
+
+pub async fn score(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+    Path((slug, name, number)): Path<(String, String, String)>,
+) -> Result<Json<ScoreDto>, ApiError> {
+    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let m = load(&st, &ctx, &number).await?;
+    Ok(Json(current_score(&st, &m).await?))
+}
