@@ -1,6 +1,7 @@
 //! Game layer: allowances, quests, rewards, reverts, levels.
 
 pub mod allowance;
+pub mod revert;
 pub mod rewards;
 
 use std::collections::BTreeSet;

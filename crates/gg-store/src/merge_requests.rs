@@ -263,7 +263,6 @@ impl Store {
             ..Default::default()
         };
         if let Some(r) = rec.rewards {
-            debug_assert!(r.reverts.is_empty(), "reversals arrive with task 6");
             // Lock order (R10): issues first, then accounts.
             out.payouts =
                 crate::bounties::pay_quests_in(&mut tx, mr_id, author_id, &r.reviewers).await?;
@@ -280,6 +279,11 @@ impl Store {
                             .await?;
                         out.xp.push((user, amount));
                     }
+                }
+            }
+            for &original in &r.reverts {
+                if crate::reversals::reverse_mr_in(&mut tx, original, Some(mr_id), None).await? {
+                    out.reversed.push(original);
                 }
             }
         }

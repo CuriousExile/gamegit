@@ -299,6 +299,7 @@ mod org;
 mod projects;
 mod ref_log;
 mod repos;
+pub mod reversals;
 mod scores;
 mod sessions;
 mod settings;

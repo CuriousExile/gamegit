@@ -99,6 +99,8 @@ pub struct MrDto {
     quests: Vec<QuestRef>,
     /// What the merge granted (merged merge requests only).
     rewards: Option<RewardsDto>,
+    /// Numbers of the merge requests this one reverted (they earn no XP, R6).
+    reverts: Vec<i64>,
     /// What the viewer may do here.
     can: Abilities,
 }
@@ -107,6 +109,14 @@ pub struct MrDto {
 pub struct RewardsDto {
     xp: Vec<XpGrant>,
     payouts: Vec<PayoutDto>,
+    /// Set when a later revert took these rewards back (R5).
+    reverted: Option<RevertedDto>,
+}
+
+#[derive(Serialize)]
+pub struct RevertedDto {
+    by_mr: Option<i64>,
+    commit: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -180,9 +190,20 @@ async fn rewards_dto(
             }),
         }
     }
+    let reverted = match st.store.reversal_of(mr.id).await? {
+        Some((by, commit)) => Some(RevertedDto {
+            by_mr: match by {
+                Some(id) => st.store.mr_by_id(id).await?.map(|m| m.number),
+                None => None,
+            },
+            commit,
+        }),
+        None => None,
+    };
     Ok(RewardsDto {
         xp: xp_dto(st, &xp, users).await?,
         payouts: payouts_dto(st, &payouts, users).await?,
+        reverted,
     })
 }
 
@@ -264,10 +285,17 @@ pub async fn dto(
     } else {
         None
     };
+    let mut reverts = Vec::new();
+    for id in st.store.reversed_by(mr.id).await? {
+        if let Some(m) = st.store.mr_by_id(id).await? {
+            reverts.push(m.number);
+        }
+    }
     let open = mr.state == MrState::Open;
     Ok(MrDto {
         quests,
         rewards,
+        reverts,
         can: Abilities {
             edit: may_edit(viewer, ctx, &mr),
             approve: open && ctx.role >= Role::Developer && mr.author_id != viewer.id,

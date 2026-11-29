@@ -195,6 +195,10 @@ pub async fn execute(
         total_milli: total,
     };
     let shapes = shape_delta(&changes);
+    // R4/R6: a merge that reverts earlier work reverses it and earns no XP itself.
+    let reverts =
+        crate::game::revert::candidates_for_merge(st, ctx, &current, head, base, report.as_ref())
+            .await?;
     let settlement = match st
         .store
         .merge_mr_tx(gg_store::MergeRecord {
@@ -207,8 +211,8 @@ pub async fn execute(
             shapes: &shapes,
             rewards: Some(Rewards {
                 reviewers,
-                award_xp: true,
-                reverts: Vec::new(),
+                award_xp: reverts.is_empty(),
+                reverts,
             }),
         })
         .await

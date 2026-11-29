@@ -219,3 +219,30 @@ pub async fn assert_ledger_consistent(s: &TestServer) {
         .unwrap();
     assert_eq!(total, 0, "ledger sums to zero");
 }
+
+/// [`quest_scenario`] with !1 approved by mia and merged by carol (merge commit).
+/// Returns the cast, the work tree guard and the merge commit.
+pub async fn merged_quest(s: &TestServer, bounty: i64) -> (Cast, tempfile::TempDir, String) {
+    let (c, w) = quest_scenario(s, bounty).await;
+    approve(&login(s, "mia").await, 1).await;
+    let (st, res) = merge(&login(s, "carol").await, 1).await;
+    assert_eq!(st, StatusCode::OK, "{res}");
+    let oid = res["merge_commit_oid"].as_str().unwrap().to_string();
+    (c, w, oid)
+}
+
+/// In the work tree: a branch `branch` from the server's main with `git revert` of `merge`.
+pub async fn revert_branch(s: &TestServer, w: &tempfile::TempDir, branch: &str, merge: &str) {
+    let dir = w.path().join("w");
+    let url = s.url("alice", ALICE_PW, "guild/castle.git");
+    git_ok(&dir, &["fetch", "-q", &url, "main"]).await;
+    git_ok(&dir, &["checkout", "-q", "-B", branch, "FETCH_HEAD"]).await;
+    git_ok(&dir, &["revert", "--no-edit", "-m", "1", merge]).await;
+}
+
+pub async fn count(s: &TestServer, sql: &str) -> i64 {
+    sqlx::query_scalar(sql)
+        .fetch_one(&s.store.pool)
+        .await
+        .unwrap()
+}
