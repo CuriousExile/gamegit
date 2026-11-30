@@ -74,7 +74,8 @@ least 3 points of it.
 ## Reverts
 
 When a merged change is reverted, either with `git revert` or by a change that restores the
-previous code, the original XP and gold are reversed exactly. Nothing is re-scored.
+previous code, the original XP and gold are reversed exactly. Nothing is re-scored. See
+[quests.md](quests.md) for how XP, gold and reverts work for players.
 
 ## Languages
 

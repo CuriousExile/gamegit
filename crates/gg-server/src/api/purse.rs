@@ -111,7 +111,7 @@ pub async fn purse(
                 .map(|l| (AccountKind::Budget, l)),
         );
     }
-    lines.sort_by(|a, b| b.1.txn_id.cmp(&a.1.txn_id));
+    lines.sort_by_key(|l| std::cmp::Reverse(l.1.txn_id));
     lines.truncate(PAGE as usize);
     let mut entries = Vec::with_capacity(lines.len());
     for (a, l) in lines {
