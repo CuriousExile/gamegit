@@ -13,6 +13,7 @@ import { CommitList, when } from './Commits';
 import { Composer, Thread, threads, type ThreadActions } from './mrThreads';
 import { RepoHeader, repoHref } from './RepoHeader';
 import { QuestsPanel, RewardsPanel } from './mrGame';
+import { Select } from '../ui/Select';
 
 type Tab = 'overview' | 'changes' | 'commits' | 'score';
 const TABS: [Tab, string][] = [
@@ -116,13 +117,12 @@ function MergeWidget({ mr, slug, name }: { mr: Mr; slug: string; name: string })
       <div className="row">
         <label className="field-inline">
           Method{' '}
-          <select aria-label="Merge method" className="branch-select" value={method ?? ''} onChange={(e) => setChoice(e.target.value as MergeMethod)}>
-            {methods.map((m) => (
-              <option key={m} value={m}>
-                {m === 'merge' ? 'Merge commit' : m === 'squash' ? 'Squash' : 'Fast-forward'}
-              </option>
-            ))}
-          </select>
+          <Select<MergeMethod | ''>
+            label="Merge method"
+            value={method ?? ''}
+            onChange={(v) => v && setChoice(v)}
+            options={methods.map((m) => ({ value: m, label: m === 'merge' ? 'Merge commit' : m === 'squash' ? 'Squash' : 'Fast-forward' }))}
+          />
         </label>
         <button type="button" className="text-btn primary" disabled={!mr.mergeability.can_merge || !mr.can.merge || !method || merge.isPending} onClick={() => merge.mutate()}>
           Merge

@@ -7,6 +7,7 @@ import { Button } from '../ui/Button';
 import { Frame } from '../ui/Frame';
 import { Ribbon } from '../ui/Ribbon';
 import { Textured } from '../ui/Textured';
+import { Select } from '../ui/Select';
 
 const METHODS: [MergeMethod, string][] = [
   ['merge', 'Merge commit'],
@@ -124,13 +125,7 @@ function LabelsEditor({ slug }: { slug: string }) {
         </label>
         <label className="field-block">
           Colour
-          <select className="branch-select" value={color} onChange={(e) => setColor(e.target.value as LabelColor)}>
-            {LABEL_COLORS.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
+          <Select<LabelColor> label="Colour" value={color} onChange={setColor} options={LABEL_COLORS.map((c) => ({ value: c, label: c, render: <LabelChip label={{ name: c, color: c }} /> }))} />
         </label>
         <LabelChip label={{ name: name || 'preview', color }} />
         <button className="text-btn primary" type="submit" disabled={!name.trim()}>

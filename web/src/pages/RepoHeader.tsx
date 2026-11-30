@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, qs } from '../api';
 import { usePlainMode } from '../settings';
 import { Ribbon } from '../ui/Ribbon';
+import { Select } from '../ui/Select';
 
 export type RepoTab = 'code' | 'commits' | 'mrs' | 'leaderboard';
 
@@ -54,14 +55,16 @@ export function RepoHeader({
       </nav>
       <div className="head-tools">
         {onRev && branches.data && branches.data.length > 0 && (
-          <select aria-label="Branch" className="branch-select" value={current} onChange={(e) => onRev(e.target.value)}>
-            {!known && current && <option value={current}>{current.length === 40 ? current.slice(0, 10) : current}</option>}
-            {branches.data.map((b) => (
-              <option key={b.name} value={b.name}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+          <Select
+            label="Branch"
+            className="mono-select"
+            value={current}
+            onChange={onRev}
+            options={[
+              ...(!known && current ? [{ value: current, label: current.length === 40 ? current.slice(0, 10) : current }] : []),
+              ...branches.data.map((b) => ({ value: b.name, label: b.name })),
+            ]}
+          />
         )}
         <label className="plain-toggle">
           <input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} /> Plain code view

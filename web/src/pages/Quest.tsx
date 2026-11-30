@@ -7,6 +7,7 @@ import { fmtGold, Gold } from '../ui/Gold';
 import { LabelChip } from '../ui/LabelChip';
 import { when } from './Commits';
 import { questHref } from './Quests';
+import { Select } from '../ui/Select';
 
 function eventText(e: IssueEvent): string {
   const amount = typeof e.data.amount === 'number' ? fmtGold(e.data.amount) : '';
@@ -237,20 +238,15 @@ export function QuestPage() {
             {i.can.assign && members.data && (
               <label className="field-block">
                 Assign to
-                <select
-                  className="branch-select"
+                <Select
+                  label="Assign to"
                   value={i.assignee?.username ?? ''}
-                  onChange={(e) => act.mutate(() => api.updateIssue(slug, n, { assignee: e.target.value || null }))}
-                >
-                  <option value="">Nobody</option>
-                  {members.data
-                    .filter((m) => m.role !== 'guest' && m.role !== 'reporter')
-                    .map((m) => (
-                      <option key={m.user.id} value={m.user.username}>
-                        {m.user.display_name}
-                      </option>
-                    ))}
-                </select>
+                  onChange={(v) => act.mutate(() => api.updateIssue(slug, n, { assignee: v || null }))}
+                  options={[
+                    { value: '', label: 'Nobody' },
+                    ...members.data.filter((m) => m.role !== 'guest' && m.role !== 'reporter').map((m) => ({ value: m.user.username, label: m.user.display_name })),
+                  ]}
+                />
               </label>
             )}
           </section>
@@ -273,18 +269,12 @@ export function QuestPage() {
               {labels.data?.length === 0 && <p className="commit-meta">No labels yet (project settings).</p>}
               <label className="field-block">
                 Milestone
-                <select
-                  className="branch-select"
-                  value={i.milestone?.id ?? ''}
-                  onChange={(e) => act.mutate(() => api.updateIssue(slug, n, { milestone: e.target.value ? Number(e.target.value) : null }))}
-                >
-                  <option value="">None</option>
-                  {milestones.data?.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}
-                    </option>
-                  ))}
-                </select>
+                <Select
+                  label="Milestone"
+                  value={i.milestone ? String(i.milestone.id) : ''}
+                  onChange={(v) => act.mutate(() => api.updateIssue(slug, n, { milestone: v ? Number(v) : null }))}
+                  options={[{ value: '', label: 'None' }, ...(milestones.data ?? []).map((m) => ({ value: String(m.id), label: m.title }))]}
+                />
               </label>
             </section>
           )}
