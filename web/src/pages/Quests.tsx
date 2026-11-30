@@ -4,6 +4,7 @@ import { api, type Column, type IssueSummary } from '../api';
 import { Gold } from '../ui/Gold';
 import { LabelChip } from '../ui/LabelChip';
 import { when } from './Commits';
+import { Select } from '../ui/Select';
 
 export const COLUMNS: [Column, string][] = [
   ['open', 'Open'],
@@ -108,25 +109,21 @@ export function QuestsPage() {
         )}
         <label className="field-inline filter-label">
           Label
-          <select className="branch-select" aria-label="Label" value={filter.label ?? ''} onChange={(e) => set('label', e.target.value || undefined)}>
-            <option value="">All labels</option>
-            {labels.data?.map((l) => (
-              <option key={l.id} value={l.name}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+          <Select
+            label="Label"
+            value={filter.label ?? ''}
+            onChange={(v) => set('label', v || undefined)}
+            options={[{ value: '', label: 'All labels' }, ...(labels.data ?? []).map((l) => ({ value: l.name, label: l.name, render: <LabelChip label={l} /> }))]}
+          />
         </label>
         <label className="field-inline filter-label">
           Milestone
-          <select className="branch-select" aria-label="Milestone" value={filter.milestone ?? ''} onChange={(e) => set('milestone', e.target.value || undefined)}>
-            <option value="">All milestones</option>
-            {milestones.data?.map((m) => (
-              <option key={m.id} value={String(m.id)}>
-                {m.title}
-              </option>
-            ))}
-          </select>
+          <Select
+            label="Milestone"
+            value={filter.milestone ?? ''}
+            onChange={(v) => set('milestone', v || undefined)}
+            options={[{ value: '', label: 'All milestones' }, ...(milestones.data ?? []).map((m) => ({ value: String(m.id), label: m.title }))]}
+          />
         </label>
         <form
           className="field-inline filter-label"

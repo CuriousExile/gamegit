@@ -22,3 +22,11 @@ export function mockApi(routes: Record<string, unknown | Handler>) {
 export function apiError(status: number, code: string, message: string) {
   return new Response(JSON.stringify({ error: { code, message } }), { status });
 }
+
+/** Opens a themed Select (ui/Select) and clicks the option with that accessible name. */
+export async function pickOption(combobox: HTMLElement, optionName: string) {
+  const { default: userEvent } = await import('@testing-library/user-event');
+  const { screen } = await import('@testing-library/react');
+  await userEvent.click(combobox);
+  await userEvent.click(screen.getByRole('option', { name: optionName }));
+}

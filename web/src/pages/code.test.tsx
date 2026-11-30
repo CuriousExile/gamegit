@@ -46,7 +46,7 @@ describe('code pages', () => {
     const f = screen.getByRole('link', { name: 'ünï.rs' });
     expect(f).toHaveAttribute('href', '/p/guild/r/castle/blob?rev=feature%2Fx&path=dir%20with%20space%2F%C3%BCn%C3%AF.rs');
     expect(fetch.mock.calls.map((c) => c[0])).toContain('/api/v1/projects/guild/repos/castle/tree?rev=feature%2Fx&path=dir%20with%20space');
-    expect(await screen.findByRole('combobox', { name: 'Branch' })).toHaveValue('feature/x');
+    expect(await screen.findByRole('combobox', { name: 'Branch' })).toHaveTextContent('feature/x');
     for (const l of screen.getAllByRole('link', { name: 'castle' })) {
       expect(l).toHaveAttribute('href', '/p/guild/r/castle/tree?rev=feature%2Fx');
     }

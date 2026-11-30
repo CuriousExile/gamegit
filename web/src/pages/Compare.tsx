@@ -7,20 +7,14 @@ import { DiffView } from '../ui/DiffView';
 import { DiffModeToggle, rawHrefFor } from './Commit';
 import { CommitList } from './Commits';
 import { RepoHeader, repoHref } from './RepoHeader';
+import { Select } from '../ui/Select';
 
 export function BranchPicker({ label, value, slug, name, onChange }: { label: string; value: string; slug: string; name: string; onChange: (v: string) => void }) {
   const branches = useQuery({ queryKey: ['branches', slug, name], queryFn: () => api.branches(slug, name) });
   return (
     <label className="plain-toggle">
       {label}
-      <select aria-label={label} className="branch-select" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">—</option>
-        {branches.data?.map((b) => (
-          <option key={b.name} value={b.name}>
-            {b.name}
-          </option>
-        ))}
-      </select>
+      <Select label={label} value={value} onChange={onChange} options={[{ value: '', label: '—' }, ...(branches.data ?? []).map((b) => ({ value: b.name, label: b.name }))]} />
     </label>
   );
 }

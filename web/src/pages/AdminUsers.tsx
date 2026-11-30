@@ -2,6 +2,7 @@ import { AdminTabs } from '../ui/MainNav';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AdminUser } from '../api';
+import { Select } from '../ui/Select';
 
 function CreateUser() {
   const qc = useQueryClient();
@@ -94,21 +95,12 @@ export function AdminUsersPage() {
                 </td>
                 <td>{u.email}</td>
                 <td>
-                  <select
-                    className="branch-select"
-                    aria-label={`Manager of ${u.display_name}`}
+                  <Select
+                    label={`Manager of ${u.display_name}`}
                     value={u.manager?.username ?? ''}
-                    onChange={(e) => set.mutate({ u, manager: e.target.value || null })}
-                  >
-                    <option value="">No manager</option>
-                    {list
-                      .filter((o) => o.id !== u.id)
-                      .map((o) => (
-                        <option key={o.id} value={o.username}>
-                          {o.display_name}
-                        </option>
-                      ))}
-                  </select>
+                    onChange={(v) => set.mutate({ u, manager: v || null })}
+                    options={[{ value: '', label: 'No manager' }, ...list.filter((o) => o.id !== u.id).map((o) => ({ value: o.username, label: o.display_name }))]}
+                  />
                 </td>
                 <td>{u.is_admin ? 'yes' : ''}</td>
               </tr>

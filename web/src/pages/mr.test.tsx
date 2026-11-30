@@ -178,7 +178,10 @@ describe('merge request page', () => {
     });
     show();
     const select = await screen.findByRole('combobox', { name: 'Merge method' });
-    await waitFor(() => expect(within(select).getAllByRole('option').map((o) => (o as HTMLOptionElement).value)).toEqual(['squash', 'ff']));
+    await waitFor(() => expect(select).toHaveTextContent('Squash'));
+    await userEvent.click(select);
+    expect(screen.getAllByRole('option').map((o) => o.getAttribute('aria-label'))).toEqual(['Squash', 'Fast-forward']);
+    await userEvent.keyboard('{Escape}');
     expect(screen.getByRole('textbox', { name: 'Squash commit message' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }));
     await waitFor(() => {

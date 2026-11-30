@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Issue, IssueSummary } from '../api';
 import { apiError, mockApi } from '../test/mockApi';
+import { pickOption } from '../test/mockApi';
 import { QuestPage } from './Quest';
 import { QuestsPage } from './Quests';
 
@@ -85,8 +86,8 @@ describe('quests', () => {
     expect(screen.getByText('500 gold')).toBeInTheDocument();
     expect(screen.getAllByText('bug').some((e) => e.classList.contains('label-chip'))).toBe(true);
     const label = screen.getByRole('combobox', { name: 'Label' });
-    await waitFor(() => expect((label as HTMLSelectElement).value).toBe('bug'));
-    await userEvent.selectOptions(label, 'feature');
+    await waitFor(() => expect(label).toHaveTextContent('bug'));
+    await pickOption(label, 'feature');
     await waitFor(() => expect(screen.getByLabelText('location').textContent).toContain('label=feature'));
     expect(screen.getByLabelText('location').textContent).toContain('q=dragon');
   });
