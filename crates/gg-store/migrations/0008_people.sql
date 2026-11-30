@@ -31,17 +31,16 @@ FROM users u;
 INSERT INTO project_members (project_id, user_id, role)
 SELECT id, owner_user_id, 'owner' FROM projects WHERE kind = 'user';
 
--- Commits seen on branches, attributed by author email (user_id NULL when nobody matches).
+-- Commits seen on branches. They are attributed to users by author email when read, so
+-- commits pushed before an account existed count once it does.
 CREATE TABLE contributions (
     repo_id      BIGINT NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
     oid          TEXT NOT NULL,
-    user_id      BIGINT NULL REFERENCES users(id) ON DELETE SET NULL,
     author_email TEXT NOT NULL,
     day          DATE NOT NULL,
     PRIMARY KEY (repo_id, oid)
 );
-CREATE INDEX contributions_user_day ON contributions (user_id, day);
-CREATE INDEX contributions_email ON contributions (lower(author_email));
+CREATE INDEX contributions_email_day ON contributions (lower(author_email), day);
 
 -- Repositories whose existing history has been indexed (startup backfill).
 ALTER TABLE repositories ADD COLUMN activity_indexed BOOLEAN NOT NULL DEFAULT false;

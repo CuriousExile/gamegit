@@ -218,6 +218,7 @@ pub async fn refresh_one(st: &AppState, ctx: &RepoCtx, mr: &MergeRequest) -> Res
 pub async fn on_push(st: &AppState, ctx: &RepoCtx, updates: &[RefUpdate], pusher: &User) {
     refresh_after_push(st, ctx, updates, pusher).await;
     crate::game::revert::on_push(st, ctx, updates).await;
+    crate::game::activity::on_push(st, ctx, updates).await;
 }
 
 async fn refresh_after_push(st: &AppState, ctx: &RepoCtx, updates: &[RefUpdate], pusher: &User) {

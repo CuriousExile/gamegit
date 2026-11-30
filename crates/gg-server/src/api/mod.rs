@@ -156,6 +156,10 @@ pub fn routes() -> Router<AppState> {
         .route("/me/purse", get(purse::purse))
         .route("/users/{username}", get(people::profile))
         .route(
+            "/users/{username}/contributions",
+            get(people::contributions),
+        )
+        .route(
             "/projects/{slug}/repos/{name}/leaderboard",
             get(people::leaderboard),
         )

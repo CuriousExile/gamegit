@@ -63,5 +63,6 @@ pub async fn build_state(cfg: Config) -> anyhow::Result<AppState> {
     store.migrate().await?;
     let st = AppState::new(store, git, cfg)?;
     crate::game::allowance::start(&st);
+    crate::game::activity::start(&st);
     Ok(st)
 }
