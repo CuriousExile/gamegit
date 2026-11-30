@@ -99,7 +99,9 @@ Rules for players are in [scoring.md](scoring.md).
 
 All routes are JSON under `/api/v1`. Revisions and paths are always query parameters, because
 branch names contain `/`. Project routes give **404** to non-members, including routes that
-name a child object by id.
+name a child object by id. **Public** repositories are the exception: every signed-in user
+reads them (code, commits, merge requests, comments, leaderboard, git fetch) as a guest, so
+writes answer **403**; quests and settings stay member-only.
 
 | Route | Who | What |
 |---|---|---|
@@ -174,6 +176,39 @@ Merge request responses gain `quests` (with `eligible`/`reason`), `rewards` (XP 
   is reversed at most once.
 - **Settlement retries:** `merge_mr_tx` is retried up to 3 times on deadlocks, serialization
   failures and pool timeouts; it only acts on an open merge request, so retries are safe.
+
+## People and owners API
+
+Every user owns a namespace (a project with `kind = 'user'`, slug = lowercase username);
+teams are projects with `kind = 'team'`. Both share the first URL segment, in the web app
+(`/<owner>/<repo>/…`, `/<owner>/-/quests`) and in git URLs, so a new user or team can't take
+an existing name (409 `taken`) or a reserved word (`admin`, `api`, `search`, `settings`, …;
+see `slug::RESERVED`). Old `/p/<slug>/r/<repo>/…` web links redirect.
+
+| Route | Who | What |
+|---|---|---|
+| `GET /owners/{name}` | anyone | user namespace or team, my role there, and the repositories I may read |
+| `GET /repos[?scope=member]` | anyone | every repository I may read, or only those of projects I belong to |
+| `POST /projects/{p}/repos` | maintainer | `{name, visibility?: private\|public, description?}`; omitted visibility is private |
+| `PATCH /projects/{p}/repos/{r}` | maintainer | change visibility and description |
+| `PATCH /me` | self | `{display_name?, bio?}` (1–100 and ≤ 500 characters) |
+| `PUT\|DELETE /me/avatar` | self | raw picture body, ≤ 512 KiB (413 above); PNG, JPEG, GIF or WebP by magic bytes |
+| `GET /users/{u}/avatar` | anyone | the picture, `nosniff`, `default-src 'none'` CSP; 404 when none |
+| `GET /avatars` | anyone | `[{username, version}]` for everyone with a picture (cache busting) |
+| `GET /users/{u}` | anyone | profile: level, XP, guild, bio, avatar version, readable repositories |
+| `GET /users/{u}/contributions?to=YYYY-MM-DD` | anyone | 53 weeks of commit counts (from a Sunday), total, readable repositories committed to |
+| `GET /search?q=` | anyone | up to 8 each of users (no emails), teams, readable repositories, quests in my projects, readable merge requests |
+
+### Behaviour operators should know
+
+- **Commit activity** is indexed from branch updates (pushes and merges, ≤ 5000 commits per
+  ref) and, once per repository, from existing branches at startup (`activity_indexed`).
+  Commits count for the user whose email matches the author email (case-insensitive) when
+  read, so history pushed before an account existed counts once it does.
+- **Counts include private repositories** as bare numbers (like GitHub); their names only
+  appear to people who may read them.
+- **Existing repositories stay private** after the upgrade; the web form defaults new ones to
+  public.
 
 ## Checks
 

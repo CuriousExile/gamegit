@@ -8,7 +8,7 @@ Gamegit turns merged work into a game with two currencies:
 
 ## Quests
 
-Every project has a **Quests** page: its issues. Anyone who can read the project (reporters
+Every team (and every person's own namespace) has a **Quests** page, `/<owner>/-/quests`: its issues. Anyone who can read the project (reporters
 and up) can post a quest and comment on it. Switch between the **List** and the **Board**:
 
 | Board column | Quests in it |
