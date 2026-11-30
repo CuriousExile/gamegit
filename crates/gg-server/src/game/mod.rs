@@ -1,5 +1,6 @@
 //! Game layer: allowances, quests, rewards, reverts, levels.
 
+pub mod activity;
 pub mod allowance;
 pub mod revert;
 pub mod rewards;

@@ -154,3 +154,82 @@ pub async fn leaderboard(
     }
     Ok(Json(out))
 }
+
+#[derive(Deserialize)]
+pub struct ContribQ {
+    /// Last day shown (YYYY-MM-DD, default today UTC).
+    to: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DayCount {
+    day: chrono::NaiveDate,
+    count: i64,
+}
+
+#[derive(Serialize)]
+pub struct ContribRepo {
+    owner: String,
+    name: String,
+    visibility: String,
+    commits: i64,
+}
+
+#[derive(Serialize)]
+pub struct Contributions {
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+    total: i64,
+    days: Vec<DayCount>,
+    /// Repositories committed to that the viewer may read.
+    repos: Vec<ContribRepo>,
+}
+
+/// 53 weeks of commit counts ending at `to`; the first day is a Sunday (calendar columns).
+pub async fn contributions(
+    State(st): State<AppState>,
+    CurrentUser(me): CurrentUser,
+    Path(username): Path<String>,
+    Query(q): Query<ContribQ>,
+) -> Result<Json<Contributions>, ApiError> {
+    use chrono::Datelike;
+    let u = st
+        .store
+        .user_by_username(&username)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let to = match q.to.as_deref() {
+        Some(s) => s
+            .parse::<chrono::NaiveDate>()
+            .map_err(|_| ApiError::bad_request("to must be YYYY-MM-DD"))?,
+        None => Utc::now().date_naive(),
+    };
+    let start = to - Duration::days(364);
+    let from = start - Duration::days(start.weekday().num_days_from_sunday() as i64);
+    let days: Vec<DayCount> = st
+        .store
+        .contribution_days(u.id, from, to)
+        .await?
+        .into_iter()
+        .map(|(day, count)| DayCount { day, count })
+        .collect();
+    let repos = st
+        .store
+        .contributed_repos(u.id, me.id, me.is_admin)
+        .await?
+        .into_iter()
+        .map(|(p, r, commits)| ContribRepo {
+            owner: p.slug,
+            name: r.name,
+            visibility: r.visibility,
+            commits,
+        })
+        .collect();
+    Ok(Json(Contributions {
+        from,
+        to,
+        total: days.iter().map(|d| d.count).sum(),
+        days,
+        repos,
+    }))
+}
