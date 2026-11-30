@@ -153,6 +153,9 @@ export interface MrSummary {
   updated_at: string;
 }
 export interface Mr extends MrSummary {
+  quests?: QuestRef[];
+  rewards?: Rewards | null;
+  reverts?: number[];
   description: string;
   head_oid: string;
   base_oid: string | null;
@@ -223,6 +226,114 @@ export interface NewComment {
 export interface ProjectSettings {
   required_approvals: number;
   merge_methods: MergeMethod[];
+  reviewer_share_permille?: number;
+}
+
+export type LabelColor = 'ember' | 'moss' | 'sky' | 'gold' | 'rose' | 'violet' | 'slate' | 'sand';
+export const LABEL_COLORS: LabelColor[] = ['ember', 'moss', 'sky', 'gold', 'rose', 'violet', 'slate', 'sand'];
+export interface Label {
+  id: number;
+  name: string;
+  color: LabelColor;
+}
+export interface Milestone {
+  id: number;
+  title: string;
+  due_on: string | null;
+  state: 'open' | 'closed';
+}
+export type IssueState = 'open' | 'closed';
+export type Column = 'open' | 'claimed' | 'in_review' | 'done';
+export interface IssueSummary {
+  number: number;
+  title: string;
+  state: IssueState;
+  author: UserRef | null;
+  assignee: UserRef | null;
+  labels: Label[];
+  milestone: Milestone | null;
+  bounty: number;
+  column: Column;
+  created_at: string;
+  updated_at: string;
+}
+export interface LinkedMr {
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+}
+export interface IssueEvent {
+  kind: string;
+  actor: UserRef | null;
+  data: Record<string, unknown>;
+  at: string;
+}
+export interface Issue extends IssueSummary {
+  description: string;
+  reviewer_share_permille: number;
+  closed_by_mr: LinkedMr | null;
+  funders: { user: UserRef | null; amount: number }[];
+  linked_mrs: LinkedMr[];
+  events: IssueEvent[];
+  can: { claim: boolean; unclaim: boolean; assign: boolean; fund: boolean; close: boolean; reopen: boolean; edit: boolean; comment: boolean };
+}
+export interface IssueComment {
+  id: number;
+  author: UserRef | null;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+  deleted: boolean;
+}
+export interface IssueFilter {
+  state?: string;
+  label?: string;
+  milestone?: string;
+  assignee?: string;
+  q?: string;
+}
+export interface Member {
+  user: UserRef;
+  role: Role;
+}
+export interface QuestRef {
+  number: number;
+  title: string;
+  state: IssueState;
+  bounty: number;
+  assignee: UserRef | null;
+  eligible: boolean;
+  reason: 'claimed_by_other' | 'closed' | null;
+}
+export interface Rewards {
+  xp: { user: UserRef | null; xp_milli: number }[];
+  payouts: { issue_number: number; legs: { user: UserRef | null; gold: number }[] }[];
+  reverted: { by_mr: number | null; commit: string | null } | null;
+}
+export type TxnKind = 'allowance' | 'bounty' | 'refund' | 'payout' | 'reversal' | 'purchase' | 'fulfil' | 'shop_refund';
+export interface PurseEntry {
+  txn_id: number;
+  account: 'wallet' | 'budget';
+  kind: TxnKind;
+  amount: number;
+  balance_after: number;
+  memo: string;
+  created_at: string;
+  project: string | null;
+  issue_number: number | null;
+  repo: string | null;
+  mr_number: number | null;
+}
+export interface Purse {
+  wallet: number;
+  budget: number | null;
+  is_manager: boolean;
+  direct_reports: number;
+  monthly_income: number;
+  cap: number;
+  last_grant: { period: string; amount: number } | null;
+  entries: PurseEntry[];
 }
 
 export class ApiError extends Error {
@@ -302,6 +413,27 @@ export const api = {
     call<Mr & { final_points: number }>('POST', `${repoPath(slug, name)}/mrs/${n}/merge`, { method, message }),
   settings: (slug: string) => call<ProjectSettings>('GET', `/projects/${enc(slug)}/settings`),
   putSettings: (slug: string, s: ProjectSettings) => call<ProjectSettings>('PUT', `/projects/${enc(slug)}/settings`, s),
+  issues: (slug: string, f: IssueFilter = {}, page = 0) => call<IssueSummary[]>('GET', `/projects/${enc(slug)}/issues${qs({ ...f, page: page || undefined })}`),
+  issue: (slug: string, n: number) => call<Issue>('GET', `/projects/${enc(slug)}/issues/${n}`),
+  createIssue: (slug: string, body: { title: string; description: string }) => call<Issue>('POST', `/projects/${enc(slug)}/issues`, body),
+  updateIssue: (
+    slug: string,
+    n: number,
+    body: { title?: string; description?: string; labels?: number[]; milestone?: number | null; assignee?: string | null; state?: IssueState },
+  ) => call<Issue>('PATCH', `/projects/${enc(slug)}/issues/${n}`, body),
+  claim: (slug: string, n: number) => call<Issue>('POST', `/projects/${enc(slug)}/issues/${n}/claim`, {}),
+  unclaim: (slug: string, n: number) => call<Issue>('DELETE', `/projects/${enc(slug)}/issues/${n}/claim`),
+  fund: (slug: string, n: number, amount: number) => call<Issue>('POST', `/projects/${enc(slug)}/issues/${n}/bounty`, { amount }),
+  issueComments: (slug: string, n: number) => call<IssueComment[]>('GET', `/projects/${enc(slug)}/issues/${n}/comments`),
+  addIssueComment: (slug: string, n: number, body: string) => call<IssueComment>('POST', `/projects/${enc(slug)}/issues/${n}/comments`, { body }),
+  labels: (slug: string) => call<Label[]>('GET', `/projects/${enc(slug)}/labels`),
+  createLabel: (slug: string, name: string, color: LabelColor) => call<Label>('POST', `/projects/${enc(slug)}/labels`, { name, color }),
+  deleteLabel: (slug: string, id: number) => call<void>('DELETE', `/projects/${enc(slug)}/labels/${id}`),
+  milestones: (slug: string) => call<Milestone[]>('GET', `/projects/${enc(slug)}/milestones`),
+  createMilestone: (slug: string, title: string, due_on: string | null) => call<Milestone>('POST', `/projects/${enc(slug)}/milestones`, { title, due_on }),
+  updateMilestone: (slug: string, m: Milestone) => call<Milestone>('PATCH', `/projects/${enc(slug)}/milestones/${m.id}`, m),
+  members: (slug: string) => call<Member[]>('GET', `/projects/${enc(slug)}/members`),
+  purse: (before?: number) => call<Purse>('GET', `/me/purse${qs({ before })}`),
   tokens: () => call<Token[]>('GET', '/tokens'),
   createToken: (name: string) => call<{ id: number; name: string; token: string }>('POST', '/tokens', { name }),
   deleteToken: (id: number) => call<void>('DELETE', `/tokens/${id}`),

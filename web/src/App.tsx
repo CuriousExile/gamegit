@@ -13,6 +13,9 @@ import { MergeRequestPage } from './pages/MergeRequest';
 import { MergeRequestsPage } from './pages/MergeRequests';
 import { NewMergeRequestPage } from './pages/NewMergeRequest';
 import { ProjectSettingsPage } from './pages/ProjectSettings';
+import { NewQuestPage } from './pages/NewQuest';
+import { QuestPage } from './pages/Quest';
+import { QuestsPage } from './pages/Quests';
 import { RepoPage } from './pages/Repo';
 import { RepoCodePage } from './pages/RepoCode';
 import { TokensPage } from './pages/Tokens';
@@ -92,6 +95,9 @@ function Shell() {
           <Route path="/p/:slug/r/:name/mrs/new" element={<NewMergeRequestPage />} />
           <Route path="/p/:slug/r/:name/mrs/:number" element={<MergeRequestPage />} />
           <Route path="/p/:slug/settings" element={<ProjectSettingsPage />} />
+          <Route path="/p/:slug/quests" element={<QuestsPage />} />
+          <Route path="/p/:slug/quests/new" element={<NewQuestPage />} />
+          <Route path="/p/:slug/quests/:number" element={<QuestPage />} />
           <Route path="/tokens" element={<TokensPage />} />
           <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
         </Routes>

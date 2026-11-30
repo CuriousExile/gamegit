@@ -12,6 +12,7 @@ import { DiffModeToggle, rawHrefFor } from './Commit';
 import { CommitList, when } from './Commits';
 import { Composer, Thread, threads, type ThreadActions } from './mrThreads';
 import { RepoHeader, repoHref } from './RepoHeader';
+import { QuestsPanel, RewardsPanel } from './mrGame';
 
 type Tab = 'overview' | 'changes' | 'commits' | 'score';
 const TABS: [Tab, string][] = [
@@ -266,6 +267,8 @@ function Overview({ slug, name, mr, comments, me }: { slug: string; name: string
         {mr.can.comment && <Composer label="New comment" onSubmit={(body) => add({ body })} />}
       </div>
       <aside className="mr-side">
+        <RewardsPanel mr={mr} />
+        <QuestsPanel mr={mr} slug={slug} />
         <Approvals mr={mr} meId={me?.id} slug={slug} name={name} />
         <MergeWidget mr={mr} slug={slug} name={name} />
       </aside>
