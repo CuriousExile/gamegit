@@ -25,8 +25,10 @@ import { ProfilePage } from './pages/Profile';
 import { PursePage } from './pages/Purse';
 import { ShopPage } from './pages/Shop';
 import { HeaderStats } from './ui/HeaderStats';
+import { MainNav } from './ui/MainNav';
+import { AdminUsersPage } from './pages/AdminUsers';
+import { GuildsPage } from './pages/Guilds';
 import { Button } from './ui/Button';
-import { Plaque } from './ui/Plaque';
 import { Sprite } from './ui/Sprite';
 import { Textured } from './ui/Textured';
 
@@ -76,13 +78,7 @@ function Shell() {
         <div className="logo">
           <Sprite name="sword" scale={3} /> Gamegit
         </div>
-        <nav className="beam-nav" aria-label="Main">
-          <Plaque to="/" label="Projects" end />
-          <Plaque to="/shop" label="Shop" />
-          <Plaque to="/purse" label="Purse" />
-          <Plaque to="/tokens" label="Tokens" />
-          {me.data?.is_admin && <Plaque to="/admin/shop" label="Admin" />}
-        </nav>
+        <MainNav isAdmin={!!me.data?.is_admin} />
         <div className="beam-user">
           <span className="on-wood">{me.data?.display_name}</span>
           {me.data && <HeaderStats username={me.data.username} />}
@@ -112,6 +108,8 @@ function Shell() {
           <Route path="/purse" element={<PursePage />} />
           <Route path="/shop" element={<ShopPage />} />
           <Route path="/admin/shop" element={<AdminShopPage />} />
+          <Route path="/admin/users" element={<AdminUsersPage />} />
+          <Route path="/guilds" element={<GuildsPage />} />
           <Route path="/u/:username" element={<ProfilePage />} />
           <Route path="/p/:slug/r/:name/leaderboard" element={<LeaderboardPage />} />
           <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
