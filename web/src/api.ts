@@ -6,6 +6,7 @@ export interface User {
   display_name: string;
   email: string;
   is_admin: boolean;
+  bio?: string;
 }
 export type Role = 'owner' | 'maintainer' | 'developer' | 'reporter' | 'guest';
 export interface Project {
@@ -14,8 +15,14 @@ export interface Project {
   description: string;
   role: Role;
   created_at: string;
+  kind?: 'team' | 'user';
 }
+export type Visibility = 'private' | 'public';
 export interface Repo {
+  owner: string;
+  owner_kind: 'team' | 'user';
+  visibility: Visibility;
+  description: string;
   name: string;
   default_branch: string;
   clone_url: string;
@@ -359,6 +366,32 @@ export interface Profile {
   recent: XpLine[];
   manager: UserRef | null;
   reports: UserRef[];
+  bio: string;
+  avatar_version: number | null;
+  repos: Repo[];
+}
+export interface Owner {
+  kind: 'team' | 'user';
+  slug: string;
+  name: string;
+  description: string;
+  user: UserRef | null;
+  role: Role | null;
+  repos: Repo[];
+}
+export interface Contributions {
+  from: string;
+  to: string;
+  total: number;
+  days: { day: string; count: number }[];
+  repos: { owner: string; name: string; visibility: Visibility; commits: number }[];
+}
+export interface SearchResult {
+  users: UserRef[];
+  owners: { slug: string; name: string }[];
+  repos: Repo[];
+  quests: { project: string; number: number; title: string; state: string }[];
+  mrs: { owner: string; repo: string; number: number; title: string; state: string }[];
 }
 export interface BoardRow {
   rank: number;
@@ -447,7 +480,24 @@ export const api = {
   createProject: (p: { slug: string; name: string; description: string }) => call<Project>('POST', '/projects', p),
   repos: (slug: string) => call<Repo[]>('GET', `/projects/${encodeURIComponent(slug)}/repos`),
   repo: (slug: string, name: string) => call<RepoDetail>('GET', `/projects/${encodeURIComponent(slug)}/repos/${encodeURIComponent(name)}`),
-  createRepo: (slug: string, name: string) => call<Repo>('POST', `/projects/${encodeURIComponent(slug)}/repos`, { name }),
+  createRepo: (slug: string, name: string, opts: { visibility?: Visibility; description?: string } = {}) =>
+    call<Repo>('POST', `/projects/${encodeURIComponent(slug)}/repos`, { name, ...opts }),
+  updateRepo: (slug: string, name: string, body: { visibility?: Visibility; description?: string }) => call<Repo>('PATCH', repoPath(slug, name), body),
+  allRepos: (scope?: 'member') => call<Repo[]>('GET', `/repos${qs({ scope })}`),
+  owner: (name: string) => call<Owner>('GET', `/owners/${enc(name)}`),
+  updateMe: (body: { display_name?: string; bio?: string }) => call<User>('PATCH', '/me', body),
+  putAvatar: async (file: File) => {
+    const res = await fetch('/api/v1/me/avatar', { method: 'PUT', headers: { 'X-Gamegit-Csrf': '1', 'Content-Type': file.type || 'application/octet-stream' }, credentials: 'same-origin', body: file });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, data?.error?.code ?? 'error', data?.error?.message ?? res.statusText);
+    }
+  },
+  deleteAvatar: () => call<void>('DELETE', '/me/avatar'),
+  avatars: () => call<{ username: string; version: number }[]>('GET', '/avatars'),
+  avatarUrl: (username: string, version: number) => `/api/v1/users/${enc(username)}/avatar?v=${version}`,
+  contributions: (username: string, to?: string) => call<Contributions>('GET', `/users/${enc(username)}/contributions${qs({ to })}`),
+  search: (q: string) => call<SearchResult>('GET', `/search${qs({ q })}`),
   branches: (slug: string, name: string) => call<Branch[]>('GET', `${repoPath(slug, name)}/branches`),
   tree: (slug: string, name: string, rev?: string, path?: string) => call<Tree>('GET', `${repoPath(slug, name)}/tree${qs({ rev, path })}`),
   blob: (slug: string, name: string, rev: string | undefined, path: string) => call<Blob>('GET', `${repoPath(slug, name)}/blob${qs({ rev, path })}`),

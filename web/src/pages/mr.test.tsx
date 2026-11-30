@@ -117,9 +117,9 @@ function server(m: Mr, extra: Record<string, unknown | Handler> = {}) {
 function show(tab = 'overview') {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/p/guild/r/castle/mrs/1?tab=${tab}`]}>
+      <MemoryRouter initialEntries={[`/guild/castle/mrs/1?tab=${tab}`]}>
         <Routes>
-          <Route path="/p/:slug/r/:name/mrs/:number" element={<MergeRequestPage />} />
+          <Route path="/:slug/:name/mrs/:number" element={<MergeRequestPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -302,9 +302,9 @@ describe('score breakdown', () => {
     );
     show();
     const panel = await screen.findByRole('region', { name: 'Rewards' });
-    expect(within(panel).getByText('Alice: +12 XP')).toBeInTheDocument();
-    expect(within(panel).getByText('Bob: +1.2 XP')).toBeInTheDocument();
-    expect(within(panel).getByText('Alice: 900 gold')).toBeInTheDocument();
+    const items = within(panel).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(expect.arrayContaining(['Alice: +12 XP', 'Bob: +1.2 XP', 'Alice: 900 gold']));
+    expect(within(panel).getAllByRole('link', { name: 'Alice' })[0]).toHaveAttribute('href', '/u/alice');
     expect(screen.getByText(/Reverted by !2: its XP and gold were taken back./)).toBeInTheDocument();
   });
 

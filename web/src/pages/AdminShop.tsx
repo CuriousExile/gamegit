@@ -6,6 +6,7 @@ import { fmtGold } from '../ui/Gold';
 import { IconEditor } from '../ui/IconEditor';
 import { PixelIcon } from '../ui/PixelIcon';
 import { when } from './Commits';
+import { UserLink } from '../ui/Avatar';
 
 const POTION = ['............', '....0000....', '.....11.....', '.....11.....', '....0110....', '...055550...', '..05555550..', '..05555550..', '..05555150..', '...055550...', '....0000....', '............'];
 
@@ -103,7 +104,7 @@ export function AdminShopPage() {
           {pending.data?.map((p) => (
             <li key={p.id} className="field-inline">
               <span className="grow">
-                {p.user?.display_name} bought {p.item?.name} for {fmtGold(p.price)} <span className="commit-meta">{when(p.created_at)}</span>
+                <UserLink user={p.user} size={16} /> bought {p.item?.name} for {fmtGold(p.price)} <span className="commit-meta">{when(p.created_at)}</span>
               </span>
               <button className="text-btn primary" onClick={() => decide.mutate({ id: p.id, fulfil: true })}>
                 Mark handed over

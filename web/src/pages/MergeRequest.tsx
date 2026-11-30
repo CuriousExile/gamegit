@@ -14,6 +14,7 @@ import { Composer, Thread, threads, type ThreadActions } from './mrThreads';
 import { RepoHeader, repoHref } from './RepoHeader';
 import { QuestsPanel, RewardsPanel } from './mrGame';
 import { Select } from '../ui/Select';
+import { UserLink } from '../ui/Avatar';
 
 type Tab = 'overview' | 'changes' | 'commits' | 'score';
 const TABS: [Tab, string][] = [
@@ -64,7 +65,7 @@ function Approvals({ mr, meId, slug, name }: { mr: Mr; meId?: number; slug: stri
       <ul className="plain-list">
         {mr.approvals.map((a) => (
           <li key={a.user?.id ?? a.created_at} className={a.stale ? 'stale' : ''}>
-            {a.user?.display_name ?? 'Unknown'} {a.stale ? '— approved an older version' : 'approved'}
+            <UserLink user={a.user} /> {a.stale ? '— approved an older version' : 'approved'}
           </li>
         ))}
       </ul>
@@ -317,8 +318,13 @@ export function MergeRequestPage() {
               {badge}
             </span>
             <div className="mr-meta notice-line">
-              <code>{mr.source_branch}</code> → <code>{mr.target_branch}</code> · opened by {mr.author?.display_name ?? 'unknown'} {when(mr.created_at)}
-              {mr.state === 'merged' && mr.merged_by && ` · merged by ${mr.merged_by.display_name}`}
+              <code>{mr.source_branch}</code> → <code>{mr.target_branch}</code> · opened by <UserLink user={mr.author} size={16} /> {when(mr.created_at)}
+              {mr.state === 'merged' && mr.merged_by && (
+                <>
+                  {' '}
+                  · merged by <UserLink user={mr.merged_by} size={16} />
+                </>
+              )}
             </div>
             {mr.can.edit && mr.state !== 'merged' && (
               <button type="button" className="text-btn" disabled={close.isPending} onClick={() => close.mutate(mr.state === 'open' ? 'closed' : 'open')}>

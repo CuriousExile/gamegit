@@ -64,8 +64,8 @@ function show(url: string) {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[url]}>
         <Routes>
-          <Route path="/p/:slug/quests" element={<QuestsPage />} />
-          <Route path="/p/:slug/quests/:number" element={<QuestPage />} />
+          <Route path="/:slug/-/quests" element={<QuestsPage />} />
+          <Route path="/:slug/-/quests/:number" element={<QuestPage />} />
         </Routes>
         <Where />
       </MemoryRouter>
@@ -78,7 +78,7 @@ describe('quests', () => {
 
   it('quest_list_filters_round_trip_in_query', async () => {
     const fetch = mockApi({ ...base, [`${P}/issues`]: [summary()] });
-    show('/p/guild/quests?label=bug&q=dragon');
+    show('/guild/-/quests?label=bug&q=dragon');
     expect(await screen.findByRole('link', { name: 'Slay the dragon' })).toBeInTheDocument();
     const call = fetch.mock.calls.find(([u]) => String(u).startsWith(`/api/v1${P}/issues?`));
     expect(String(call![0])).toContain('label=bug');
@@ -102,7 +102,7 @@ describe('quests', () => {
         summary({ number: 4, title: 'Done one', column: 'done', state: 'closed' }),
       ],
     });
-    show('/p/guild/quests?view=board');
+    show('/guild/-/quests?view=board');
     const claimed = await screen.findByRole('region', { name: 'Claimed' });
     expect(await within(claimed).findByRole('link', { name: /Claimed one/ })).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'In review' })).getByText(/Reviewed one/)).toBeInTheDocument();
@@ -116,13 +116,13 @@ describe('quests', () => {
       [`${P}/issues/1`]: issue({ can: { ...issue().can, claim: true } }),
       [`${P}/issues/1/claim`]: () => issue({ assignee: carol, column: 'claimed' }),
     });
-    show('/p/guild/quests/1');
+    show('/guild/-/quests/1');
     await userEvent.click(await screen.findByRole('button', { name: 'Claim this quest' }));
     await waitFor(() => expect(fetch.mock.calls.some(([u, i]) => String(u).endsWith('/issues/1/claim') && i?.method === 'POST')).toBe(true));
     cleanup();
     vi.unstubAllGlobals();
     mockApi({ ...base, [`${P}/issues/1`]: issue() });
-    show('/p/guild/quests/1');
+    show('/guild/-/quests/1');
     await screen.findByRole('heading', { name: /Slay the dragon/ });
     expect(screen.queryByRole('button', { name: 'Claim this quest' })).not.toBeInTheDocument();
   });
@@ -134,7 +134,7 @@ describe('quests', () => {
       [`${P}/issues/1`]: issue({ can: { ...issue().can, fund: true } }),
       [`${P}/issues/1/bounty`]: () => apiError(409, 'insufficient_gold', 'not enough gold'),
     });
-    show('/p/guild/quests/1');
+    show('/guild/-/quests/1');
     expect(await screen.findByText(/Your budget: 300 gold/)).toBeInTheDocument();
     const amount = screen.getByRole('spinbutton', { name: 'Add gold' });
     await userEvent.type(amount, '400');

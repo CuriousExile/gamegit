@@ -15,9 +15,9 @@ describe('repo page', () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter initialEntries={['/p/guild/r/castle']}>
+        <MemoryRouter initialEntries={['/guild/castle']}>
           <Routes>
-            <Route path="/p/:slug/r/:name" element={<RepoPage />} />
+            <Route path="/:slug/:name" element={<RepoPage />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,

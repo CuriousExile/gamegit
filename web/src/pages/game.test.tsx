@@ -57,7 +57,7 @@ describe('game pages', () => {
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(within(rows[1]).getByText('+250')).toBeInTheDocument();
-    expect(within(rows[1]).getByRole('link', { name: 'quest #1' })).toHaveAttribute('href', '/p/guild/quests/1');
+    expect(within(rows[1]).getByRole('link', { name: 'quest #1' })).toHaveAttribute('href', '/guild/-/quests/1');
     expect(within(rows[2]).getByText('Budget')).toBeInTheDocument();
   });
 
@@ -112,7 +112,7 @@ describe('game pages', () => {
           ? [{ rank: 1, user: alice, xp_milli: 5000, level: level(1, 0, 100) }]
           : [{ rank: 1, user: alice, xp_milli: 120_000, level: level(2, 100, 300) }],
     });
-    show('/p/guild/r/castle/leaderboard', '/p/:slug/r/:name/leaderboard', <LeaderboardPage />);
+    show('/guild/castle/leaderboard', '/:slug/:name/leaderboard', <LeaderboardPage />);
     const table = await screen.findByRole('table', { name: 'Leaderboard' });
     expect(await within(table).findByText('120')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('link', { name: 'Last 30 days' }));
@@ -122,7 +122,7 @@ describe('game pages', () => {
 
   it('profile_progress_label', async () => {
     mockApi({
-      '/users/alice': { user: alice, level: level(3, 300, 600), xp_milli: 340_000, recent: [], manager: null, reports: [] },
+      '/users/alice': { user: alice, level: level(3, 300, 600), xp_milli: 340_000, recent: [], manager: null, reports: [], bio: '', avatar_version: null, repos: [] },
     });
     show('/u/alice', '/u/:username', <ProfilePage />);
     expect(await screen.findByText('Lv 3 · Apprentice')).toBeInTheDocument();

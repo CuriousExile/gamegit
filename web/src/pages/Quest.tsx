@@ -8,6 +8,8 @@ import { LabelChip } from '../ui/LabelChip';
 import { when } from './Commits';
 import { questHref } from './Quests';
 import { Select } from '../ui/Select';
+import { mrHref } from '../paths';
+import { UserLink } from '../ui/Avatar';
 
 function eventText(e: IssueEvent): string {
   const amount = typeof e.data.amount === 'number' ? fmtGold(e.data.amount) : '';
@@ -57,7 +59,7 @@ function Timeline({ issue, comments }: { issue: Issue; comments: IssueComment[] 
       key: `e${i}`,
       node: (
         <li className="event">
-          <strong>{e.actor?.display_name ?? 'Gamegit'}</strong> {eventText(e)} <span className="commit-meta">{when(e.at)}</span>
+          {e.actor ? <UserLink user={e.actor} size={16} /> : <strong>Gamegit</strong>} {eventText(e)} <span className="commit-meta">{when(e.at)}</span>
         </li>
       ),
     })),
@@ -67,7 +69,9 @@ function Timeline({ issue, comments }: { issue: Issue; comments: IssueComment[] 
       node: (
         <li className="thread">
           <div className="comment-head">
-            <strong className="comment-author">{c.author?.display_name ?? 'someone'}</strong>
+            <strong className="comment-author">
+              <UserLink user={c.author} size={18} />
+            </strong>
             <span className="commit-meta">{when(c.created_at)}</span>
           </div>
           <div className="comment-body">{c.deleted ? <em>deleted</em> : renderText(c.body)}</div>
@@ -141,7 +145,7 @@ export function QuestPage() {
           {i.closed_by_mr && (
             <p className="panel">
               Resolved by{' '}
-              <Link to={`/p/${encodeURIComponent(slug)}/r/${encodeURIComponent(i.closed_by_mr.repo)}/mrs/${i.closed_by_mr.number}`}>
+              <Link to={mrHref(slug, i.closed_by_mr.repo, i.closed_by_mr.number)}>
                 {i.closed_by_mr.repo}!{i.closed_by_mr.number} {i.closed_by_mr.title}
               </Link>
             </p>
@@ -152,7 +156,7 @@ export function QuestPage() {
               <ul className="plain-list">
                 {i.linked_mrs.map((m) => (
                   <li key={`${m.repo}!${m.number}`}>
-                    <Link to={`/p/${encodeURIComponent(slug)}/r/${encodeURIComponent(m.repo)}/mrs/${m.number}`}>
+                    <Link to={mrHref(slug, m.repo, m.number)}>
                       {m.repo}!{m.number} {m.title}
                     </Link>{' '}
                     <span className="commit-meta">({m.state})</span>
@@ -195,7 +199,7 @@ export function QuestPage() {
               <ul className="plain-list">
                 {i.funders.map((f, k) => (
                   <li key={k}>
-                    {f.user?.display_name ?? 'someone'}: {fmtGold(f.amount)}
+                    <UserLink user={f.user} size={16} />: {fmtGold(f.amount)}
                   </li>
                 ))}
               </ul>
@@ -224,7 +228,7 @@ export function QuestPage() {
           </section>
           <section className="panel" aria-label="Assignee">
             <h3>Assignee</h3>
-            <p>{i.assignee ? i.assignee.display_name : 'Nobody has claimed this quest.'}</p>
+            <p>{i.assignee ? <UserLink user={i.assignee} /> : 'Nobody has claimed this quest.'}</p>
             {i.can.claim && (
               <button className="text-btn primary" onClick={() => act.mutate(() => api.claim(slug, n))}>
                 Claim this quest

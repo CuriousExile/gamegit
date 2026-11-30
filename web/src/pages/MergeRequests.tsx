@@ -4,6 +4,7 @@ import { api, canDevelop } from '../api';
 import { CodeSurface } from '../ui/CodeView';
 import { when } from './Commits';
 import { RepoHeader, repoHref } from './RepoHeader';
+import { UserLink } from '../ui/Avatar';
 
 const STATES: [string, string][] = [
   ['open', 'Open'],
@@ -46,7 +47,7 @@ export function MergeRequestsPage() {
                   {m.title}
                 </Link>
                 <div className="commit-meta">
-                  !{m.number} · <code>{m.source_branch}</code> → <code>{m.target_branch}</code> · {m.author?.display_name} · {when(m.created_at)}
+                  !{m.number} · <code>{m.source_branch}</code> → <code>{m.target_branch}</code> · <UserLink user={m.author} size={16} /> · {when(m.created_at)}
                 </div>
               </span>
               <span className="commit-meta">{m.state === 'merged' && m.merge_method === 'push' ? 'merged outside' : m.state}</span>
