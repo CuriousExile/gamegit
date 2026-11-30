@@ -166,11 +166,14 @@ pub async fn refresh_mr_links(
 }
 
 /// Why a merge request by `author_id` would not resolve `issue` (R2); `None` if it would.
-pub fn quest_ineligibility(issue: &Issue, author_id: i64) -> Option<&'static str> {
+/// `funders` are the users whose bounty contributions are in place.
+pub fn quest_ineligibility(issue: &Issue, author_id: i64, funders: &[i64]) -> Option<&'static str> {
     if issue.state != IssueState::Open {
         Some("closed")
     } else if issue.assignee_id.is_some_and(|a| a != author_id) {
         Some("claimed_by_other")
+    } else if funders.contains(&author_id) {
+        Some("funded_by_author")
     } else {
         None
     }

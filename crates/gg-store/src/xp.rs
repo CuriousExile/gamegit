@@ -64,18 +64,37 @@ impl Store {
         .await?)
     }
 
-    pub async fn xp_recent(&self, user_id: i64, limit: i64) -> Result<Vec<XpLine>> {
+    /// Recent XP of `user_id`. Where it was earned is shown only if `viewer` may see that
+    /// project (a member, or an admin); otherwise those fields are empty.
+    pub async fn xp_recent(
+        &self,
+        user_id: i64,
+        viewer: i64,
+        viewer_admin: bool,
+        limit: i64,
+    ) -> Result<Vec<XpLine>> {
         Ok(sqlx::query_as(
-            "SELECT x.kind, x.amount_milli, x.earned_at, p.slug AS project_slug, r.name AS repo_name,
-                    m.number AS mr_number, m.title AS mr_title
-             FROM xp_entries x
-             LEFT JOIN merge_requests m ON m.id = x.mr_id
-             LEFT JOIN repositories r ON r.id = x.repo_id
-             LEFT JOIN projects p ON p.id = r.project_id
-             WHERE x.user_id = $1 ORDER BY x.id DESC LIMIT $2",
+            "WITH v AS (
+                SELECT x.*, r.project_id,
+                       ($3 OR EXISTS (SELECT 1 FROM project_members pm
+                                      WHERE pm.project_id = r.project_id AND pm.user_id = $4)) AS visible
+                FROM xp_entries x LEFT JOIN repositories r ON r.id = x.repo_id
+                WHERE x.user_id = $1)
+             SELECT v.kind, v.amount_milli, v.earned_at,
+                    CASE WHEN v.visible THEN p.slug END AS project_slug,
+                    CASE WHEN v.visible THEN r.name END AS repo_name,
+                    CASE WHEN v.visible THEN m.number END AS mr_number,
+                    CASE WHEN v.visible THEN m.title END AS mr_title
+             FROM v
+             LEFT JOIN merge_requests m ON m.id = v.mr_id
+             LEFT JOIN repositories r ON r.id = v.repo_id
+             LEFT JOIN projects p ON p.id = v.project_id
+             ORDER BY v.id DESC LIMIT $2",
         )
         .bind(user_id)
         .bind(limit)
+        .bind(viewer_admin)
+        .bind(viewer)
         .fetch_all(&self.pool)
         .await?)
     }

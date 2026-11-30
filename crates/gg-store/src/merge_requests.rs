@@ -263,7 +263,16 @@ impl Store {
             ..Default::default()
         };
         if let Some(r) = rec.rewards {
-            // Lock order (R10): issues first, then accounts.
+            // Lock order (R10): every issue this merge touches (the quests it resolves and those
+            // reopened by its reversals), in id order, before any account.
+            sqlx::query(
+                "SELECT id FROM issues WHERE id IN (SELECT issue_id FROM mr_issue_links WHERE mr_id = $1)
+                    OR closed_by_mr_id = ANY($2) ORDER BY id FOR UPDATE",
+            )
+            .bind(mr_id)
+            .bind(&r.reverts)
+            .execute(&mut *tx)
+            .await?;
             out.payouts =
                 crate::bounties::pay_quests_in(&mut tx, mr_id, author_id, &r.reviewers).await?;
             if r.award_xp

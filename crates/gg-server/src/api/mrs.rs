@@ -268,7 +268,14 @@ pub async fn dto(
     }
     let mut quests = Vec::new();
     for q in st.store.links_for_mr(mr.id).await? {
-        let reason = crate::game::quest_ineligibility(&q, mr.author_id);
+        let funders: Vec<i64> = st
+            .store
+            .funders(q.id)
+            .await?
+            .into_iter()
+            .map(|(u, _)| u)
+            .collect();
+        let reason = crate::game::quest_ineligibility(&q, mr.author_id, &funders);
         quests.push(QuestRef {
             assignee: match q.assignee_id {
                 Some(a) => users.get(st, a).await?,

@@ -165,6 +165,18 @@ impl Store {
     }
 }
 
+/// Users whose bounty contributions to the issue are still in place.
+pub async fn funders_in(conn: &mut PgConnection, issue_id: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT t.actor_id FROM ledger_txns t WHERE t.issue_id = $1 AND t.kind = 'bounty'
+           AND t.actor_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM ledger_txns r WHERE r.reverses_txn_id = t.id)",
+    )
+    .bind(issue_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
 /// R2's split of `bounty`: `(developer share, per-reviewer share)`.
 pub fn split(bounty: i64, share_permille: i32, reviewers: usize) -> (i64, i64) {
     if reviewers == 0 {
@@ -195,6 +207,16 @@ pub async fn pay_quests_in(
         if issue.state != IssueState::Open || issue.assignee_id.is_some_and(|a| a != author_id) {
             continue;
         }
+        // Funders can't pay their own gold to themselves (finding 3).
+        let funders = funders_in(conn, id).await?;
+        if funders.contains(&author_id) {
+            continue;
+        }
+        let reviewers: Vec<i64> = reviewers
+            .iter()
+            .copied()
+            .filter(|r| !funders.contains(r))
+            .collect();
         let bounty: i64 = sqlx::query_scalar(
             "SELECT balance FROM accounts WHERE kind = 'escrow' AND owner_id = $1 FOR UPDATE",
         )

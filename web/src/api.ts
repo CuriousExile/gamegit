@@ -304,7 +304,7 @@ export interface QuestRef {
   bounty: number;
   assignee: UserRef | null;
   eligible: boolean;
-  reason: 'claimed_by_other' | 'closed' | null;
+  reason: 'claimed_by_other' | 'closed' | 'funded_by_author' | null;
   resolved_here?: boolean;
 }
 export interface Rewards {

@@ -8,6 +8,7 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 pub use chrono;
 pub use issues::{Issue, IssueComment, IssueEvent, IssueFilter, IssueState, Label, Milestone};
 pub use ledger::{Account, AccountKind, LedgerLine, NewTxn, TxnKind};
+pub use sqlx;
 pub use sqlx::PgPool as Pool;
 
 #[derive(Debug, thiserror::Error)]

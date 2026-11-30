@@ -142,6 +142,11 @@ pub fn quest_error(e: StoreError) -> ApiError {
             "claimed",
             "someone else already claimed this quest",
         ),
+        StoreError::Conflict(c) if c == "resolved" => coded(
+            StatusCode::CONFLICT,
+            "resolved",
+            "a merge resolved this quest; it reopens only if that merge is reverted",
+        ),
         StoreError::Conflict(c) if c == "closed" => {
             coded(StatusCode::CONFLICT, "closed", "the quest is closed")
         }
@@ -274,7 +279,7 @@ pub async fn issue_dto(
         assign: open && maintainer,
         fund: open && is_manager(st, viewer).await?,
         close: open && (author || maintainer),
-        reopen: !open && (author || maintainer),
+        reopen: !open && issue.closed_by_mr_id.is_none() && (author || maintainer),
         edit: author || maintainer,
         comment: true,
     };
@@ -470,7 +475,10 @@ pub async fn update(
             st.store.cancel_issue(i.id, u.id).await?;
         }
         Some("open") => {
-            st.store.reopen_issue(i.id, u.id).await?;
+            st.store
+                .reopen_issue(i.id, u.id)
+                .await
+                .map_err(quest_error)?;
         }
         Some(other) => return Err(ApiError::bad_request(format!("cannot set state {other:?}"))),
     }

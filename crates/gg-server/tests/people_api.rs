@@ -146,3 +146,28 @@ async fn leaderboard_requires_membership(pool: PgPool) {
     let bob = login(&s, "bob").await;
     assert_eq!(bob.get(BOARD).await.0, StatusCode::NOT_FOUND);
 }
+
+/// Finding 4: XP is public, where it was earned is not.
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn profile_hides_private_project_details(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_c, _w, _) = merged_quest(&s, 0).await;
+    let bob = login(&s, "bob").await;
+    let (st, prof) = bob.get("/users/carol").await;
+    assert_eq!(st, StatusCode::OK);
+    let recent = prof["recent"].as_array().unwrap();
+    assert!(!recent.is_empty());
+    for x in recent {
+        assert!(
+            x["project"].is_null()
+                && x["repo"].is_null()
+                && x["mr_title"].is_null()
+                && x["mr_number"].is_null(),
+            "{x}"
+        );
+    }
+    let alice = login(&s, "alice").await;
+    let (_, prof) = alice.get("/users/carol").await;
+    assert_eq!(prof["recent"][0]["project"], "guild");
+    assert_eq!(prof["recent"][0]["mr_title"], "Add b");
+}
