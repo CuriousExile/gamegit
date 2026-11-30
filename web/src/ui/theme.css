@@ -74,10 +74,10 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
   display: flex; align-items: center; gap: 18px; filter: var(--hard-shadow);
 }
 .logo { display: flex; align-items: center; gap: 12px; font: bold 28px var(--serif); color: var(--gold); letter-spacing: 0.06em; text-shadow: var(--ol), 0 3px 0 #0a0502; }
-.beam-nav { display: flex; gap: 12px; margin-left: 18px; }
+.beam-nav { display: flex; gap: 8px; margin-left: 6px; }
 .plaque-link { text-decoration: none; }
 .plaque {
-  height: 48px; padding: 0 26px; display: flex; align-items: center; font: bold 13px var(--serif); letter-spacing: 0.14em; text-transform: uppercase;
+  height: 48px; padding: 0 21px; display: flex; align-items: center; font: bold 13px var(--serif); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
   color: var(--light); text-shadow: var(--ol);
   filter: drop-shadow(0 4px 0 rgba(0, 0, 0, 0.75)) drop-shadow(0 0 8px rgba(0, 0, 0, 0.6));
   transition: transform 0.08s steps(2), filter 0.08s;
@@ -378,3 +378,9 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .guild li { padding: 4px 0; }
 .guild .guild { margin-top: 4px; }
 .guild-master > a { font-weight: bold; }
+
+@media (max-width: 1360px) {
+  .beam { height: auto; min-height: 78px; flex-wrap: wrap; padding: 10px 24px; row-gap: 10px; }
+  .logo { font-size: 24px; }
+}
+.mr-title a { color: var(--gold); }

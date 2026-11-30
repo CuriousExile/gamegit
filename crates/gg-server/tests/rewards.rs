@@ -39,6 +39,7 @@ async fn merge_pays_quest_with_reviewer_share(pool: PgPool) {
     assert_eq!(wallet(&s, &c.mia).await, 100);
     let p = &res["payouts"][0];
     assert_eq!(p["issue_number"], 1);
+    assert_eq!(res["quests"][0]["resolved_here"], true);
     assert_eq!(p["legs"].as_array().unwrap().len(), 2);
     let alice = login(&s, "alice").await;
     let i = issue(&alice, 1).await;

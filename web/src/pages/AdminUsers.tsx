@@ -1,3 +1,4 @@
+import { AdminTabs } from '../ui/MainNav';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AdminUser } from '../api';
@@ -68,6 +69,7 @@ export function AdminUsersPage() {
   return (
     <div className="repo-page game-page">
       <h1 className="mr-title">Users</h1>
+      <AdminTabs current="users" />
       <p className="on-stone lead">Managers set here are kept when the directory is synchronised later.</p>
       {error && (
         <p className="form-error" role="alert">

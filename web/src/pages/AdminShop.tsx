@@ -1,3 +1,4 @@
+import { AdminTabs } from '../ui/MainNav';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type ShopItem, type ShopItemInput } from '../api';
@@ -90,6 +91,7 @@ export function AdminShopPage() {
     <div className="repo-page game-page">
       <div className="mr-head">
         <h1 className="mr-title">Shop admin</h1>
+      <AdminTabs current="shop" />
         <button className="text-btn primary" onClick={() => setEditing('new')}>
           New item
         </button>
