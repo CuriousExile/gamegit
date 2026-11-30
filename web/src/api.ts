@@ -386,6 +386,21 @@ export interface PurchaseDto {
   decided_at: string | null;
 }
 
+export interface GuildMember {
+  id: number;
+  username: string;
+  display_name: string;
+  manager_id: number | null;
+}
+export interface AdminUser {
+  id: number;
+  username: string;
+  display_name: string;
+  email: string;
+  is_admin: boolean;
+  manager: UserRef | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -493,6 +508,10 @@ export const api = {
   purchases: (all = false, state?: string) => call<PurchaseDto[]>('GET', `/shop/purchases${qs({ all: all ? 1 : undefined, state })}`),
   fulfil: (id: number) => call<PurchaseDto>('POST', `/shop/purchases/${id}/fulfil`, {}),
   refund: (id: number) => call<PurchaseDto>('POST', `/shop/purchases/${id}/refund`, {}),
+  guilds: () => call<GuildMember[]>('GET', '/guilds'),
+  adminUsers: () => call<AdminUser[]>('GET', '/admin/users'),
+  setManager: (id: number, manager: string | null) => call<{ ok: boolean }>('PUT', `/admin/users/${id}/manager`, { manager }),
+  createUser: (u: { username: string; display_name: string; email: string; password: string; is_admin: boolean }) => call<User>('POST', '/admin/users', u),
   tokens: () => call<Token[]>('GET', '/tokens'),
   createToken: (name: string) => call<{ id: number; name: string; token: string }>('POST', '/tokens', { name }),
   deleteToken: (id: number) => call<void>('DELETE', `/tokens/${id}`),

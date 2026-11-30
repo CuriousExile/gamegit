@@ -372,3 +372,9 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .header-gold { text-decoration: none; background: #1d1813; padding: 3px 10px; border: 2px solid #0a0502; }
 .vial { height: 22px; background: #0e0c0a; border: 2px solid #5a4630; max-width: 520px; }
 .vial-fill { height: 100%; background: linear-gradient(#7fe0a0, #2f8a52); }
+.guild-banners { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.guild-banner h2 { margin: 0 0 8px; font-size: 18px; }
+.guild { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid #5a4630; }
+.guild li { padding: 4px 0; }
+.guild .guild { margin-top: 4px; }
+.guild-master > a { font-weight: bold; }
