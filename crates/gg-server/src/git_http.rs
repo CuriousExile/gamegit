@@ -91,10 +91,14 @@ async fn authorize(
             .await
             .map_err(internal)?
     };
-    let Some(role) = role else {
-        return Err(not_found());
+    // Public repositories can be fetched by every signed-in user; pushing stays members-only.
+    let role = match role {
+        Some(r) => r,
+        None if repo.is_public() => Role::Guest,
+        None => return Err(not_found()),
     };
     let needed = match svc {
+        Service::UploadPack if repo.is_public() => Role::Guest,
         Service::UploadPack => Role::Reporter,
         Service::ReceivePack => Role::Developer,
     };

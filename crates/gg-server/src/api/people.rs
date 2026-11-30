@@ -5,13 +5,11 @@ use axum::{
     extract::{Path, Query, State},
 };
 use chrono::{DateTime, Duration, Utc};
-use gg_store::Role;
 use serde::{Deserialize, Serialize};
 
 use super::mrs::{UserRef, Users};
 use crate::{
     auth::CurrentUser,
-    code::repo_ctx,
     error::ApiError,
     game::{self, Level},
     state::AppState,
@@ -132,7 +130,7 @@ pub async fn leaderboard(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<BoardQ>,
 ) -> Result<Json<Vec<BoardRow>>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = crate::code::repo_ctx_read(&st, &u, &slug, &name).await?;
     let since = match q.window.as_deref().unwrap_or("all") {
         "all" => None,
         "30d" => Some(Utc::now() - Duration::days(30)),

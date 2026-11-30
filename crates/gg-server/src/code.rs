@@ -28,13 +28,46 @@ pub async fn repo_ctx(
     name: &str,
     needed: Role,
 ) -> Result<RepoCtx, ApiError> {
-    let (project, role) = project_access(st, user, slug).await?;
+    // Non-members see public repositories as guests (so writes are 403, not 404).
+    let (project, role) = match project_access(st, user, slug).await {
+        Ok(found) => found,
+        Err(e) => {
+            let (project, repo, role) = crate::api::repo_read_access(st, user, slug, name)
+                .await
+                .map_err(|_| e)?;
+            crate::api::require(role, needed)?;
+            let dir = st.repo_dir(repo.id);
+            return Ok(RepoCtx {
+                project,
+                role,
+                repo,
+                dir,
+            });
+        }
+    };
     let repo = st
         .store
         .repo_by_name(project.id, name)
         .await?
         .ok_or_else(ApiError::not_found)?;
     crate::api::require(role, needed)?;
+    let dir = st.repo_dir(repo.id);
+    Ok(RepoCtx {
+        project,
+        role,
+        repo,
+        dir,
+    })
+}
+
+/// A repository `user` may read: members (Reporter+), admins, or anyone when it is public.
+pub async fn repo_ctx_read(
+    st: &AppState,
+    user: &User,
+    slug: &str,
+    name: &str,
+) -> Result<RepoCtx, ApiError> {
+    let (project, repo, role) = crate::api::repo_read_access(st, user, slug, name).await?;
     let dir = st.repo_dir(repo.id);
     Ok(RepoCtx {
         project,

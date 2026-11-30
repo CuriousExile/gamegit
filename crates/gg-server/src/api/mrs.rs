@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::code::{CommitDto, MAX_COMPARE_COMMITS};
 use crate::{
     auth::CurrentUser,
-    code::{RepoCtx, repo_ctx},
+    code::{RepoCtx, repo_ctx, repo_ctx_read},
     error::ApiError,
     mr::{self, Mergeability, oid},
     state::AppState,
@@ -349,7 +349,7 @@ pub async fn list(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<ListQ>,
 ) -> Result<Json<Vec<MrSummary>>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     mr::reconcile(&st, &ctx).await?;
     let state = match q.state.as_deref().unwrap_or("open") {
         "open" => Some(MrState::Open),
@@ -414,7 +414,7 @@ pub async fn show(
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<MrDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     mr::reconcile(&st, &ctx).await?;
     let m = load(&st, &ctx, &number).await?;
     Ok(Json(dto(&st, &ctx, m, &u).await?))
@@ -510,7 +510,7 @@ pub async fn diff(
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<DiffSet>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let m = load(&st, &ctx, &number).await?;
     Ok(Json(mr_diff(&st, &ctx, &m).await?))
 }
@@ -520,7 +520,7 @@ pub async fn commits(
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<Vec<CommitDto>>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let m = load(&st, &ctx, &number).await?;
     let base = m.base_oid.as_deref().map(oid).transpose()?;
     let log = st
@@ -627,7 +627,7 @@ pub async fn score(
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<ScoreDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let m = load(&st, &ctx, &number).await?;
     Ok(Json(current_score(&st, &m).await?))
 }
