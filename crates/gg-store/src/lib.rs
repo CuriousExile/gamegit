@@ -303,6 +303,7 @@ pub mod reversals;
 mod scores;
 mod sessions;
 mod settings;
+pub mod shop;
 mod tokens;
 mod users;
 pub mod xp;

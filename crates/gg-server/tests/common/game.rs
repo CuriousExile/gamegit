@@ -246,3 +246,54 @@ pub async fn count(s: &TestServer, sql: &str) -> i64 {
         .await
         .unwrap()
 }
+
+/// Puts `amount` gold straight into `user`'s wallet (test setup only).
+pub async fn give_wallet(s: &TestServer, user: &User, amount: i64) {
+    s.store
+        .post_txn(&gg_store::NewTxn {
+            kind: gg_store::TxnKind::Allowance,
+            memo: "test wallet".into(),
+            legs: vec![
+                (gg_store::Account::mint(), -amount),
+                (gg_store::Account::wallet(user.id), amount),
+            ],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+}
+
+/// A valid 12 × 12 shop icon: a frame of colour 1 around transparency.
+pub fn icon() -> Value {
+    let mut rows = vec!["111111111111".to_string()];
+    for _ in 0..10 {
+        rows.push("1..........1".to_string());
+    }
+    rows.push("111111111111".to_string());
+    json!(rows)
+}
+
+pub async fn admin(s: &TestServer) -> Api {
+    if s.store.user_by_username("root").await.unwrap().is_none() {
+        mk_user(&s.store, "root", "pw-root-123", true).await;
+    }
+    Api::login(s, "root", "pw-root-123").await
+}
+
+pub async fn new_item(
+    a: &Api,
+    name: &str,
+    price: i64,
+    stock: Option<i64>,
+    limit: Option<i64>,
+) -> Value {
+    let (st, v) = a
+        .post(
+            "/shop/items",
+            json!({"name": name, "description": "Shiny.", "icon": icon(), "price": price,
+                   "stock": stock, "per_user_limit": limit, "active": true}),
+        )
+        .await;
+    assert_eq!(st, StatusCode::CREATED, "{v}");
+    v
+}

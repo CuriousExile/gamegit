@@ -386,7 +386,7 @@ pub async fn show(
 }
 
 /// `Some(None)` for an explicit `null`, `None` when the field is absent.
-fn double<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub fn double<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(d).map(Some)

@@ -10,6 +10,7 @@ mod projects;
 mod repos;
 mod session;
 mod settings;
+pub mod shop;
 mod tokens;
 
 use axum::{
@@ -146,6 +147,12 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/admin/users/{id}/manager", put(admin::set_manager))
         .route("/guilds", get(people::guilds))
+        .route("/shop/items", get(shop::items).post(shop::create_item))
+        .route("/shop/items/{id}", patch(shop::update_item))
+        .route("/shop/items/{id}/buy", post(shop::buy))
+        .route("/shop/purchases", get(shop::purchases))
+        .route("/shop/purchases/{id}/fulfil", post(shop::fulfil))
+        .route("/shop/purchases/{id}/refund", post(shop::refund))
         .fallback(|| async { ApiError::not_found() });
     Router::new().nest("/api/v1", v1)
 }
