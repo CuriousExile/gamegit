@@ -193,3 +193,64 @@ async fn public_repos_are_readable_by_everyone(pool: PgPool) {
         .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn sql_and_rust_reserve_the_same_words(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    for w in gg_server::slug::RESERVED {
+        let (r,): (bool,) = sqlx::query_as("SELECT gamegit_reserved($1)")
+            .bind(w)
+            .fetch_one(&s.store.pool)
+            .await
+            .unwrap();
+        assert!(r, "{w} is reserved in Rust but not in SQL");
+    }
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn me_names_my_namespace_and_new_ones_get_the_configured_share(pool: PgPool) {
+    let economy = gg_server::config::EconomyConfig {
+        default_reviewer_share_permille: 250,
+        ..Default::default()
+    };
+    let s = TestServer::start_with_economy(pool, economy).await;
+    // "guild" is a team: the person called guild gets guild-<id>.
+    let g = mk_user(&s.store, "guild", "pw-guild-1234", false).await;
+    let a = Api::login(&s, "guild", "pw-guild-1234").await;
+    let (_, me) = a.get("/me").await;
+    assert_eq!(me["namespace"], format!("guild-{}", g.id));
+    let (_, me) = login(&s, "alice").await.get("/me").await;
+    assert_eq!(me["namespace"], "alice");
+
+    mk_user(&s.store, "root", "pw-root-1234", true).await;
+    let root = Api::login(&s, "root", "pw-root-1234").await;
+    let (st, _) = root
+        .post("/admin/users", json!({"username": "nia", "display_name": "Nia", "email": "nia@x.test", "password": "long-enough-pw", "is_admin": false}))
+        .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let nia = Api::login(&s, "nia", "long-enough-pw").await;
+    let (st, set) = nia.get("/projects/nia/settings").await;
+    assert_eq!(st, StatusCode::OK, "{set}");
+    assert_eq!(set["reviewer_share_permille"], 250);
+    assert_eq!(set["required_approvals"], 0);
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn outsiders_do_not_see_member_only_quests_on_public_merge_requests(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let p = s.store.project_by_slug("guild").await.unwrap().unwrap();
+    let r = s.store.repo_by_name(p.id, "castle").await.unwrap().unwrap();
+    s.store.set_repo_meta(r.id, "public", "").await.unwrap();
+    let alice = login(&s, "alice").await;
+    new_issue(&alice, "Fix the drawbridge").await;
+    let _w = push_branch(&s, "feature").await;
+    let mr = open_mr(&alice, "feature", "Closes #1").await;
+    let n = mr["number"].as_i64().unwrap();
+    let path = format!("/projects/guild/repos/castle/mrs/{n}");
+    let (_, mine) = alice.get(&path).await;
+    assert_eq!(mine["quests"].as_array().unwrap().len(), 1, "{mine}");
+    let (st, theirs) = login(&s, "bob").await.get(&path).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(theirs["quests"], json!([]));
+    assert!(!theirs.to_string().contains("drawbridge"));
+}

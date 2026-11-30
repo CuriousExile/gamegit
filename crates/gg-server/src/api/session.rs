@@ -68,6 +68,12 @@ pub async fn logout(
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
 }
 
-pub async fn me(CurrentUser(u): CurrentUser) -> Json<UserDto> {
-    Json(u.into())
+pub async fn me(
+    State(st): State<AppState>,
+    CurrentUser(u): CurrentUser,
+) -> Result<Json<UserDto>, ApiError> {
+    let namespace = st.store.personal_project(u.id).await?.map(|p| p.slug);
+    let mut dto = UserDto::from(u);
+    dto.namespace = namespace;
+    Ok(Json(dto))
 }

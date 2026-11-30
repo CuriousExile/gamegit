@@ -63,6 +63,11 @@ pub async fn create_user(
             is_admin: req.is_admin,
         })
         .await?;
+    if let Some(p) = st.store.personal_project(u.id).await? {
+        let mut settings = st.store.project_settings(p.id).await?;
+        settings.reviewer_share_permille = st.config.economy.default_reviewer_share_permille;
+        st.store.set_project_settings(p.id, &settings).await?;
+    }
     Ok((StatusCode::CREATED, Json(u.into())))
 }
 

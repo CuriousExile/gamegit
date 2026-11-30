@@ -55,7 +55,7 @@ function ContextNav({ owner, repo }: { owner: string; repo?: string }) {
     <Section label={o.data.kind === 'team' ? 'Team' : 'Owner'} title={o.data.name}>
       <Item to={ownerHref(owner)} label="Repositories" icon="scroll" end />
       {member && <Item to={questHref(owner)} label="Quests" />}
-      {o.data.kind === 'team' && role && canManage(role) && <Item to={teamSettingsHref(owner)} label="Team settings" />}
+      {role && canManage(role) && <Item to={teamSettingsHref(owner)} label={o.data.kind === 'team' ? 'Team settings' : 'Settings'} />}
     </Section>
   );
 }

@@ -267,7 +267,13 @@ pub async fn dto(
         });
     }
     let mut quests = Vec::new();
-    for q in st.store.links_for_mr(mr.id).await? {
+    // Quests are member-only (D5): guests on public repositories do not see them.
+    let linked = if ctx.role >= Role::Reporter {
+        st.store.links_for_mr(mr.id).await?
+    } else {
+        Vec::new()
+    };
+    for q in linked {
         let funders: Vec<i64> = st
             .store
             .funders(q.id)

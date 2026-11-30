@@ -30,10 +30,10 @@ describe('guilds and admin', () => {
       .map((li) => li.querySelector('a')?.textContent);
     expect(names).toEqual(['Carol', 'Fay']);
     const nested = within(top).getByRole('list', { name: 'Guild of Carol' });
-    expect(within(nested).getByRole('link', { name: 'Dave' })).toHaveAttribute('href', '/u/dave');
+    expect(within(nested).getByRole('link', { name: 'Dave (@dave)' })).toHaveAttribute('href', '/u/dave');
     const wanderers = screen.getByRole('list', { name: 'Wanderers' });
-    expect(within(wanderers).getByRole('link', { name: 'Eve' })).toBeInTheDocument();
-    expect(within(wanderers).queryByRole('link', { name: 'Alice' })).not.toBeInTheDocument();
+    expect(within(wanderers).getByRole('link', { name: 'Eve (@eve)' })).toBeInTheDocument();
+    expect(within(wanderers).queryByRole('link', { name: 'Alice (@alice)' })).not.toBeInTheDocument();
   });
 
   it('admin_sets_manager_and_shows_cycle_error', async () => {

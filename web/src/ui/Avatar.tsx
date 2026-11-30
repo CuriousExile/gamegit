@@ -53,7 +53,7 @@ export function Avatar({ username, size = 24 }: { username: string; size?: numbe
 export function UserLink({ user, size = 20, className }: { user: { username: string; display_name: string } | null | undefined; size?: number; className?: string }) {
   if (!user) return <span className="user-link muted">someone</span>;
   return (
-    <Link to={userHref(user.username)} className={`user-link ${className ?? ''}`}>
+    <Link to={userHref(user.username)} className={`user-link ${className ?? ''}`} title={`@${user.username}`} aria-label={`${user.display_name} (@${user.username})`}>
       <Avatar username={user.username} size={size} />
       <span>{user.display_name}</span>
     </Link>

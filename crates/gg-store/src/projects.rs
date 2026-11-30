@@ -290,3 +290,76 @@ mod people_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod review_tests {
+    use crate::*;
+    use sqlx::PgPool;
+
+    #[sqlx::test]
+    async fn reserved_usernames_get_a_suffixed_namespace(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "Admin").await;
+        let p = store.personal_project(a.id).await.unwrap().unwrap();
+        assert_eq!(p.slug, format!("admin-{}", a.id));
+    }
+
+    #[sqlx::test]
+    async fn personal_namespaces_need_no_approvals(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "alice").await;
+        let p = store.personal_project(a.id).await.unwrap().unwrap();
+        assert_eq!(
+            store
+                .project_settings(p.id)
+                .await
+                .unwrap()
+                .required_approvals,
+            0
+        );
+    }
+
+    #[sqlx::test]
+    async fn guest_members_do_not_list_private_things(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "alice").await;
+        let g = testutil::user(&store, "gus").await;
+        let team = store
+            .create_project("guild", "Guild", "", a.id)
+            .await
+            .unwrap();
+        store.create_repo(team.id, "castle").await.unwrap();
+        store.set_member(team.id, g.id, Role::Guest).await.unwrap();
+        assert!(
+            store
+                .readable_repos(g.id, false, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        sqlx::query(
+            "INSERT INTO issues (project_id, number, title, author_id, reviewer_share_permille)
+             VALUES ($1, 1, 'Castle quest', $2, 100)",
+        )
+        .bind(team.id)
+        .bind(a.id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        assert!(
+            store
+                .search_quests(g.id, false, "castle", 8)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            store
+                .search_quests(a.id, false, "castle", 8)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}

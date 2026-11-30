@@ -10,7 +10,7 @@ export function NewRepoPage() {
   const [sp] = useSearchParams();
   const me = useQuery({ queryKey: ['me'], queryFn: api.me });
   const teams = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const mine = me.data?.username.toLowerCase();
+  const mine = me.data?.namespace ?? me.data?.username.toLowerCase();
   const owners = [
     ...(mine ? [{ value: mine, label: `${mine} (you)` }] : []),
     ...(teams.data ?? []).filter((p) => canManage(p.role)).map((p) => ({ value: p.slug, label: p.name })),

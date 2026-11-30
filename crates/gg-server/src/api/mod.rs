@@ -189,6 +189,9 @@ pub struct UserDto {
     pub email: String,
     pub is_admin: bool,
     pub bio: String,
+    /// Slug of the user's own namespace; only filled in by `GET /me`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
 }
 
 impl From<User> for UserDto {
@@ -200,6 +203,7 @@ impl From<User> for UserDto {
             email: u.email,
             is_admin: u.is_admin,
             bio: u.bio,
+            namespace: None,
         }
     }
 }

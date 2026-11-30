@@ -241,6 +241,14 @@ describe('merge request page', () => {
     expect(screen.getByRole('button', { name: 'Resolve thread' })).toBeInTheDocument();
   });
 
+  it('guests_see_no_merge_panel', async () => {
+    const fetch = server(mr({ can: { edit: false, approve: false, merge: false, comment: false } }));
+    show();
+    expect(await screen.findByRole('heading', { name: /Add b/ })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Merge' })).toBeNull();
+    expect(fetch.mock.calls.some(([u]) => String(u).endsWith('/settings'))).toBe(false);
+  });
+
   it('merged_by_push_shows_no_xp_notice', async () => {
     server(mr({ state: 'merged', merge_method: 'push', can: { edit: true, approve: false, merge: false, comment: true } }), {
       [`${R}/mrs/1/score`]: { status: 'none', scorer_version: 1, base_oid: null, head_oid: null, is_final: true },
@@ -304,7 +312,7 @@ describe('score breakdown', () => {
     const panel = await screen.findByRole('region', { name: 'Rewards' });
     const items = within(panel).getAllByRole('listitem').map((li) => li.textContent);
     expect(items).toEqual(expect.arrayContaining(['Alice: +12 XP', 'Bob: +1.2 XP', 'Alice: 900 gold']));
-    expect(within(panel).getAllByRole('link', { name: 'Alice' })[0]).toHaveAttribute('href', '/u/alice');
+    expect(within(panel).getAllByRole('link', { name: 'Alice (@alice)' })[0]).toHaveAttribute('href', '/u/alice');
     expect(screen.getByText(/Reverted by !2: its XP and gold were taken back./)).toBeInTheDocument();
   });
 
