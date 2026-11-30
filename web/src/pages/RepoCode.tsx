@@ -92,7 +92,7 @@ function BlobView({ slug, name, rev, path }: { slug: string; name: string; rev?:
       </div>
       {b?.binary && <div className="diff-placeholder">Binary file — use Raw to download it.</div>}
       {b?.too_large && <div className="diff-placeholder">Too large to display — use Raw to download it.</div>}
-      {b?.text !== undefined && <CodeView text={b.text} />}
+      {b?.text !== undefined && <CodeView text={b.text} path={path} />}
     </CodeSurface>
   );
 }
