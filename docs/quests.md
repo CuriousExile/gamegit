@@ -51,7 +51,12 @@ closes and says whether merging pays them.
 
 When the merge request is merged in Gamegit, each linked quest is resolved and paid if it is
 open and either unclaimed or claimed by the merge request's author. A quest claimed by someone
-else stays open, so nobody can snipe someone else's quest.
+else stays open, so nobody can snipe someone else's quest. A manager can't resolve a quest
+they put gold on, and a funder who reviews gets no share of that quest's bounty: budgets are
+for the team, not for the manager's own wallet.
+
+A quest that a merge resolved can't be reopened by hand; it reopens only if that merge is
+reverted.
 
 The bounty is split between the developer and the reviewers:
 
@@ -94,9 +99,11 @@ When merged work is reverted, everything it earned is taken back exactly:
 - the bounty gold, from the wallets it went to (a wallet may go negative);
 - the quest reopens, unclaimed, with its bounty back in place.
 
-A revert is recognised when a merge request (or a push to the original target branch)
-contains git's `This reverts commit <id>` line for the original merge, or when a merge request
-restores the code the original changed. A merge request that reverts something earns no XP
+A revert is recognised when a merge request, or a commit pushed to the original target branch,
+actually undoes the code the original changed. git's `This reverts commit <id>` line (naming the
+original merge commit) helps find the original, but on its own it proves nothing: a commit
+that only claims to revert changes nothing. Merges that scored 0 can't be recognised as
+reverted, so their bounty stays paid. A merge request that reverts something earns no XP
 itself. Redoing the same code within 14 days counts as re-adding recently removed code and
 earns only 10 % of the points.
 

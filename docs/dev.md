@@ -168,9 +168,12 @@ Merge request responses gain `quests` (with `eligible`/`reason`), `rewards` (XP 
 - **Merge settlement:** XP, quest payouts and reversals are written in the same transaction
   as the final score. Quest rows are locked before accounts, so a payout racing a quest
   cancellation settles exactly one way.
-- **Reverts** are detected at merge time (trailer or restored code) and on pushes to the
-  original target branch (trailer only, existing branches only). Each merge request is
-  reversed at most once.
+- **Reverts** are detected at merge time and on pushes to the original target branch (existing
+  branches only). A `This reverts commit` trailer must name the original merge commit, and the
+  change must pass `gg_score::is_revert_of` against the original's report. Each merge request
+  is reversed at most once.
+- **Settlement retries:** `merge_mr_tx` is retried up to 3 times on deadlocks, serialization
+  failures and pool timeouts; it only acts on an open merge request, so retries are safe.
 
 ## Checks
 
