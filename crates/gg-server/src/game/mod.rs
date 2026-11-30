@@ -8,6 +8,24 @@ use std::collections::BTreeSet;
 
 use gg_store::{Issue, IssueState};
 
+/// Shop icons: 12 rows of 12 characters from this palette alphabet (R16).
+pub const ICON_SIZE: usize = 12;
+pub const ICON_ALPHABET: &str = ".0123456789ab";
+
+pub fn validate_icon(rows: &[String]) -> Result<(), crate::error::ApiError> {
+    let ok = rows.len() == ICON_SIZE
+        && rows.iter().all(|r| {
+            r.chars().count() == ICON_SIZE && r.chars().all(|c| ICON_ALPHABET.contains(c))
+        });
+    if ok {
+        Ok(())
+    } else {
+        Err(crate::error::ApiError::bad_request(
+            "icons are 12 rows of 12 characters from .0123456789ab",
+        ))
+    }
+}
+
 /// GitLab's closing keywords (R1).
 const KEYWORDS: [&str; 16] = [
     "close",
