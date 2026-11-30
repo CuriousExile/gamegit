@@ -304,4 +304,17 @@ describe('score breakdown', () => {
     expect(within(panel).getByText('Alice: 900 gold')).toBeInTheDocument();
     expect(screen.getByText(/Reverted by !2: its XP and gold were taken back./)).toBeInTheDocument();
   });
+
+  it('merged_mr_says_it_resolved_its_quest', async () => {
+    server(
+      mr({
+        state: 'merged',
+        merge_method: 'merge',
+        quests: [{ number: 1, title: 'Slay the dragon', state: 'closed', bounty: 0, assignee: null, eligible: false, reason: 'closed', resolved_here: true }],
+        rewards: { xp: [], payouts: [], reverted: null },
+      }),
+    );
+    show();
+    expect(await screen.findByText('Resolved by this merge.')).toBeInTheDocument();
+  });
 });

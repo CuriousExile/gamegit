@@ -108,6 +108,7 @@ function Shell() {
           <Route path="/purse" element={<PursePage />} />
           <Route path="/shop" element={<ShopPage />} />
           <Route path="/admin/shop" element={<AdminShopPage />} />
+          <Route path="/admin" element={<AdminUsersPage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
           <Route path="/guilds" element={<GuildsPage />} />
           <Route path="/u/:username" element={<ProfilePage />} />

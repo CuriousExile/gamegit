@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, api, type ShopItem } from '../api';
-import { fmtGold, Gold } from '../ui/Gold';
+import { fmtGold, fmtNum, Gold } from '../ui/Gold';
 import { PixelIcon } from '../ui/PixelIcon';
 import { when } from './Commits';
 
@@ -82,7 +82,7 @@ export function ShopPage() {
           .map((i) => {
             const soldOut = i.stock === 0;
             const short = Math.max(0, i.price - Math.max(wallet, 0)) + (wallet < 0 ? -wallet : 0);
-            const why = soldOut ? 'Sold out.' : wallet < 0 ? 'Your wallet is negative after a revert.' : short > 0 ? `You need ${short} more gold.` : null;
+            const why = soldOut ? 'Sold out.' : wallet < 0 ? 'Your wallet is negative after a revert.' : short > 0 ? `You need ${fmtNum(short)} more gold.` : null;
             return (
               <article key={i.id} className="panel shop-item" aria-labelledby={`item-${i.id}`}>
                 <PixelIcon rows={i.icon} scale={5} />

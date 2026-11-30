@@ -216,6 +216,8 @@ pub struct QuestRef {
     assignee: Option<UserRef>,
     eligible: bool,
     reason: Option<&'static str>,
+    /// This merge request resolved the quest.
+    resolved_here: bool,
 }
 
 #[derive(Serialize)]
@@ -276,6 +278,7 @@ pub async fn dto(
             title: q.title,
             state: q.state,
             bounty: q.bounty,
+            resolved_here: q.closed_by_mr_id == Some(mr.id),
             eligible: reason.is_none(),
             reason,
         });

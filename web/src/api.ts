@@ -305,6 +305,7 @@ export interface QuestRef {
   assignee: UserRef | null;
   eligible: boolean;
   reason: 'claimed_by_other' | 'closed' | null;
+  resolved_here?: boolean;
 }
 export interface Rewards {
   xp: { user: UserRef | null; xp_milli: number }[];
