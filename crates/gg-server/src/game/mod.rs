@@ -8,6 +8,49 @@ use std::collections::BTreeSet;
 
 use gg_store::{Issue, IssueState};
 
+/// A player's level (R8): reaching level L needs `50 × L × (L − 1)` points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Level {
+    pub level: u32,
+    pub rank: &'static str,
+    /// Points needed for this level and the next (`None` at the maximum).
+    pub floor: i64,
+    pub next: Option<i64>,
+}
+
+pub const MAX_LEVEL: u32 = 99;
+
+fn threshold(l: u32) -> i64 {
+    50 * l as i64 * (l as i64 - 1)
+}
+
+pub fn level(points: i64) -> Level {
+    let p = points.max(0);
+    let mut l = 1;
+    while l < MAX_LEVEL && threshold(l + 1) <= p {
+        l += 1;
+    }
+    let rank = match l {
+        1..=4 => "Apprentice",
+        5..=9 => "Journeyman",
+        10..=19 => "Adept",
+        20..=34 => "Expert",
+        35..=49 => "Master",
+        _ => "Grandmaster",
+    };
+    Level {
+        level: l,
+        rank,
+        floor: threshold(l),
+        next: (l < MAX_LEVEL).then(|| threshold(l + 1)),
+    }
+}
+
+/// XP points shown to players: whole points, rounded down.
+pub fn points(xp_milli: i64) -> i64 {
+    xp_milli.div_euclid(1000)
+}
+
 /// Shop icons: 12 rows of 12 characters from this palette alphabet (R16).
 pub const ICON_SIZE: usize = 12;
 pub const ICON_ALPHABET: &str = ".0123456789ab";
@@ -139,6 +182,24 @@ mod tests {
 
     fn refs(t: &str) -> Vec<i64> {
         closing_refs(t).into_iter().collect()
+    }
+
+    #[test]
+    fn level_thresholds() {
+        let l = |p| {
+            let v = level(p);
+            (v.level, v.rank)
+        };
+        assert_eq!(l(0), (1, "Apprentice"));
+        assert_eq!(l(99), (1, "Apprentice"));
+        assert_eq!(l(100), (2, "Apprentice"));
+        assert_eq!(l(300), (3, "Apprentice"));
+        assert_eq!(l(1000), (5, "Journeyman"));
+        assert_eq!(l(-50), (1, "Apprentice"));
+        assert_eq!(l(i64::MAX), (99, "Grandmaster"));
+        let v = level(340);
+        assert_eq!((v.floor, v.next), (300, Some(600)));
+        assert_eq!(level(i64::MAX).next, None);
     }
 
     #[test]

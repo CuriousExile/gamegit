@@ -21,6 +21,13 @@ impl Store {
         Ok(())
     }
 
+    pub async fn repo_by_id(&self, id: i64) -> Result<Option<Repository>> {
+        Ok(sqlx::query_as("SELECT id, project_id, name, default_branch, created_at FROM repositories WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
     pub async fn repo_by_name(&self, project_id: i64, name: &str) -> Result<Option<Repository>> {
         Ok(sqlx::query_as::<_, Repository>(&format!(
             "SELECT {COLS} FROM repositories WHERE project_id = $1 AND name = $2"
