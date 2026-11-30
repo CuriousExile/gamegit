@@ -1,11 +1,16 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Navigate, Route, Routes, useNavigate } from 'react-router';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { api, ApiError } from './api';
 import { ART_PX, generate, sprite, toDataUrl } from './forge';
 import { LoginPage } from './pages/Login';
-import { ProjectPage } from './pages/Project';
-import { ProjectsPage } from './pages/Projects';
+import { OwnerPage } from './pages/Owner';
+import { TeamsPage } from './pages/Teams';
+import { DashboardPage } from './pages/Dashboard';
+import { NewRepoPage } from './pages/NewRepo';
+import { RepoSettingsPage } from './pages/RepoSettings';
+import { SearchPage } from './pages/Search';
+import { SettingsPage } from './pages/Settings';
 import { CommitPage } from './pages/Commit';
 import { CommitsPage } from './pages/Commits';
 import { ComparePage } from './pages/Compare';
@@ -25,11 +30,12 @@ import { ProfilePage } from './pages/Profile';
 import { PursePage } from './pages/Purse';
 import { ShopPage } from './pages/Shop';
 import { HeaderStats } from './ui/HeaderStats';
-import { MainNav } from './ui/MainNav';
 import { Logo } from './ui/Logo';
 import { AdminUsersPage } from './pages/AdminUsers';
 import { GuildsPage } from './pages/Guilds';
-import { Button } from './ui/Button';
+import { SearchBox } from './ui/SearchBox';
+import { Sidebar } from './ui/Sidebar';
+import { UserMenu } from './ui/UserMenu';
 import { Textured } from './ui/Textured';
 
 /** Global chrome: pixel sword cursor and brass/rope scrollbars. */
@@ -59,6 +65,61 @@ function useGlobalChrome() {
   }, []);
 }
 
+/** Old `/p/<slug>/…` links (before owners shared the first URL segment). */
+export function legacyPath(pathname: string): string {
+  const m = pathname.match(/^\/p\/([^/]+)(?:\/(.*))?$/);
+  if (!m) return '/';
+  const [, slug, rest = ''] = m;
+  const r = rest.match(/^r\/([^/]+)(\/.*)?$/);
+  if (r) return `/${slug}/${r[1]}${r[2] ?? ''}`;
+  if (rest.startsWith('quests') || rest.startsWith('settings')) return `/${slug}/-/${rest}`;
+  return `/${slug}${rest ? `/${rest}` : ''}`;
+}
+
+function LegacyRedirect() {
+  const loc = useLocation();
+  return <Navigate to={`${legacyPath(loc.pathname)}${loc.search}${loc.hash}`} replace />;
+}
+
+/** Everything after the header, for signed-in pages. */
+export function ShellRoutes() {
+  return (
+    <Routes>
+      <Route path="/" element={<DashboardPage />} />
+      <Route path="/teams" element={<TeamsPage />} />
+      <Route path="/search" element={<SearchPage />} />
+      <Route path="/new" element={<NewRepoPage />} />
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/tokens" element={<TokensPage />} />
+      <Route path="/purse" element={<PursePage />} />
+      <Route path="/shop" element={<ShopPage />} />
+      <Route path="/admin/shop" element={<AdminShopPage />} />
+      <Route path="/admin" element={<AdminUsersPage />} />
+      <Route path="/admin/users" element={<AdminUsersPage />} />
+      <Route path="/guilds" element={<GuildsPage />} />
+      <Route path="/u/:username" element={<ProfilePage />} />
+      <Route path="/p/*" element={<LegacyRedirect />} />
+      <Route path="/:slug" element={<OwnerPage />} />
+      <Route path="/:slug/-/settings" element={<ProjectSettingsPage />} />
+      <Route path="/:slug/-/quests" element={<QuestsPage />} />
+      <Route path="/:slug/-/quests/new" element={<NewQuestPage />} />
+      <Route path="/:slug/-/quests/:number" element={<QuestPage />} />
+      <Route path="/:slug/:name" element={<RepoPage />} />
+      <Route path="/:slug/:name/tree" element={<RepoCodePage mode="tree" />} />
+      <Route path="/:slug/:name/blob" element={<RepoCodePage mode="blob" />} />
+      <Route path="/:slug/:name/commits" element={<CommitsPage />} />
+      <Route path="/:slug/:name/commit/:oid" element={<CommitPage />} />
+      <Route path="/:slug/:name/compare" element={<ComparePage />} />
+      <Route path="/:slug/:name/mrs" element={<MergeRequestsPage />} />
+      <Route path="/:slug/:name/mrs/new" element={<NewMergeRequestPage />} />
+      <Route path="/:slug/:name/mrs/:number" element={<MergeRequestPage />} />
+      <Route path="/:slug/:name/leaderboard" element={<LeaderboardPage />} />
+      <Route path="/:slug/:name/settings" element={<RepoSettingsPage />} />
+      <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
+    </Routes>
+  );
+}
+
 function Shell() {
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -74,46 +135,23 @@ function Shell() {
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate to="/login" replace />;
   return (
     <>
+      <a href="#main" className="skip-link">
+        Skip to content
+      </a>
       <Textured as="header" kind="wood" seedKey="beam" opts={{ plank: 8, nails: true, dark: true, lift: -0.18 }} className="beam">
         <Logo />
-        <MainNav isAdmin={!!me.data?.is_admin} />
+        <SearchBox />
         <div className="beam-user">
-          <span className="on-wood">{me.data?.display_name}</span>
           {me.data && <HeaderStats username={me.data.username} />}
-          <Button variant="wood" onClick={() => logout.mutate()} seedKey="logout">
-            Leave
-          </Button>
+          {me.data && <UserMenu me={me.data} onLeave={() => logout.mutate()} />}
         </div>
       </Textured>
-      <main className="main">
-        <Routes>
-          <Route path="/" element={<ProjectsPage />} />
-          <Route path="/p/:slug" element={<ProjectPage />} />
-          <Route path="/p/:slug/r/:name" element={<RepoPage />} />
-          <Route path="/p/:slug/r/:name/tree" element={<RepoCodePage mode="tree" />} />
-          <Route path="/p/:slug/r/:name/blob" element={<RepoCodePage mode="blob" />} />
-          <Route path="/p/:slug/r/:name/commits" element={<CommitsPage />} />
-          <Route path="/p/:slug/r/:name/commit/:oid" element={<CommitPage />} />
-          <Route path="/p/:slug/r/:name/compare" element={<ComparePage />} />
-          <Route path="/p/:slug/r/:name/mrs" element={<MergeRequestsPage />} />
-          <Route path="/p/:slug/r/:name/mrs/new" element={<NewMergeRequestPage />} />
-          <Route path="/p/:slug/r/:name/mrs/:number" element={<MergeRequestPage />} />
-          <Route path="/p/:slug/settings" element={<ProjectSettingsPage />} />
-          <Route path="/p/:slug/quests" element={<QuestsPage />} />
-          <Route path="/p/:slug/quests/new" element={<NewQuestPage />} />
-          <Route path="/p/:slug/quests/:number" element={<QuestPage />} />
-          <Route path="/tokens" element={<TokensPage />} />
-          <Route path="/purse" element={<PursePage />} />
-          <Route path="/shop" element={<ShopPage />} />
-          <Route path="/admin/shop" element={<AdminShopPage />} />
-          <Route path="/admin" element={<AdminUsersPage />} />
-          <Route path="/admin/users" element={<AdminUsersPage />} />
-          <Route path="/guilds" element={<GuildsPage />} />
-          <Route path="/u/:username" element={<ProfilePage />} />
-          <Route path="/p/:slug/r/:name/leaderboard" element={<LeaderboardPage />} />
-          <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
-        </Routes>
-      </main>
+      <div className="shell">
+        <Sidebar isAdmin={!!me.data?.is_admin} />
+        <main className="main" id="main">
+          <ShellRoutes />
+        </main>
+      </div>
     </>
   );
 }

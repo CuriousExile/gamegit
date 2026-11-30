@@ -4,6 +4,7 @@ import { api } from '../api';
 import { fmtXp } from '../ui/Gold';
 import { levelText } from '../ui/LevelBadge';
 import { RepoHeader, repoHref } from './RepoHeader';
+import { UserLink } from '../ui/Avatar';
 
 export function LeaderboardPage() {
   const { slug = '', name = '' } = useParams();
@@ -40,7 +41,7 @@ export function LeaderboardPage() {
             {board.data?.map((r) => (
               <tr key={r.rank}>
                 <td className="num">{r.rank}</td>
-                <td>{r.user ? <Link to={`/u/${encodeURIComponent(r.user.username)}`}>{r.user.display_name}</Link> : 'someone'}</td>
+                <td><UserLink user={r.user} /></td>
                 <td>{levelText(r.level)}</td>
                 <td className="num">{fmtXp(r.xp_milli)}</td>
               </tr>

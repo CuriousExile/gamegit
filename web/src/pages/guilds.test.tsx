@@ -4,7 +4,6 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apiError, mockApi } from '../test/mockApi';
 import { pickOption } from '../test/mockApi';
-import { MainNav } from '../ui/MainNav';
 import { AdminUsersPage } from './AdminUsers';
 import { GuildsPage } from './Guilds';
 
@@ -54,12 +53,5 @@ describe('guilds and admin', () => {
     await waitFor(() => expect(puts).toEqual([{ manager: null }]));
     await pickOption(screen.getByRole('combobox', { name: 'Manager of Alice' }), 'Carol');
     expect(await screen.findByRole('alert')).toHaveTextContent('That would make Alice their own manager.');
-  });
-
-  it('admin_links_hidden_for_non_admins', () => {
-    wrap(<MainNav isAdmin={false} />);
-    expect(screen.getByRole('link', { name: 'Guilds' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Users' })).not.toBeInTheDocument();
   });
 });

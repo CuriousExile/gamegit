@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type AdminUser } from '../api';
 import { Select } from '../ui/Select';
+import { UserLink } from '../ui/Avatar';
 
 function CreateUser() {
   const qc = useQueryClient();
@@ -91,7 +92,7 @@ export function AdminUsersPage() {
             {list.map((u) => (
               <tr key={u.id}>
                 <td>
-                  {u.display_name} <span className="commit-meta">@{u.username}</span>
+                  <UserLink user={u} /> <span className="commit-meta">@{u.username}</span>
                 </td>
                 <td>{u.email}</td>
                 <td>

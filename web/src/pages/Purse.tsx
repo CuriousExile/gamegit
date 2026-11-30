@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { api, type PurseEntry, type TxnKind } from '../api';
 import { fmtGold, fmtNum, Gold } from '../ui/Gold';
 import { when } from './Commits';
+import { mrHref, questHref } from '../paths';
 
 const KINDS: Record<TxnKind, string> = {
   allowance: 'Monthly allowance',
@@ -19,12 +20,12 @@ function Links({ e }: { e: PurseEntry }) {
   return (
     <>
       {e.project && e.issue_number != null && (
-        <Link to={`/p/${encodeURIComponent(e.project)}/quests/${e.issue_number}`}>quest #{e.issue_number}</Link>
+        <Link to={questHref(e.project, e.issue_number)}>quest #{e.issue_number}</Link>
       )}
       {e.project && e.repo && e.mr_number != null && (
         <>
           {' '}
-          <Link to={`/p/${encodeURIComponent(e.project)}/r/${encodeURIComponent(e.repo)}/mrs/${e.mr_number}`}>
+          <Link to={mrHref(e.project, e.repo, e.mr_number)}>
             {e.repo}!{e.mr_number}
           </Link>
         </>

@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import type { Mr, QuestRef } from '../api';
 import { fmtGold, fmtXp, Gold } from '../ui/Gold';
 import { questHref } from './Quests';
+import { UserLink } from '../ui/Avatar';
 
 /** What merging this merge request means for one quest (R2). */
 function questNote(mr: Mr, q: QuestRef): string {
@@ -57,7 +58,9 @@ export function RewardsPanel({ mr }: { mr: Mr }) {
       {r && r.xp.length > 0 && (
         <ul className="plain-list" aria-label="XP">
           {r.xp.map((x, k) => (
-            <li key={k}>{`${x.user?.display_name ?? 'someone'}: +${fmtXp(x.xp_milli)} XP`}</li>
+            <li key={k}>
+              <UserLink user={x.user} size={16} />: {`+${fmtXp(x.xp_milli)} XP`}
+            </li>
           ))}
         </ul>
       )}
@@ -66,7 +69,9 @@ export function RewardsPanel({ mr }: { mr: Mr }) {
           <div className="commit-meta">Bounty of quest #{p.issue_number}</div>
           <ul className="plain-list">
             {p.legs.map((l, k) => (
-              <li key={k}>{`${l.user?.display_name ?? 'someone'}: ${fmtGold(l.gold)}`}</li>
+              <li key={k}>
+                <UserLink user={l.user} size={16} />: {fmtGold(l.gold)}
+              </li>
             ))}
           </ul>
         </div>

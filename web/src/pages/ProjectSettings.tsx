@@ -8,6 +8,7 @@ import { Frame } from '../ui/Frame';
 import { Ribbon } from '../ui/Ribbon';
 import { Textured } from '../ui/Textured';
 import { Select } from '../ui/Select';
+import { ownerHref } from '../paths';
 
 const METHODS: [MergeMethod, string][] = [
   ['merge', 'Merge commit'],
@@ -43,7 +44,7 @@ export function ProjectSettingsPage() {
           Project settings
         </Ribbon>
         <p className="on-wood">
-          <Link to={`/p/${encodeURIComponent(slug)}`}>{project.data?.name ?? slug}</Link>
+          <Link to={ownerHref(slug)}>{project.data?.name ?? slug}</Link>
         </p>
         <form
           className="stack on-wood settings-form"

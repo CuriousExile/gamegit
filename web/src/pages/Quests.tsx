@@ -5,6 +5,8 @@ import { Gold } from '../ui/Gold';
 import { LabelChip } from '../ui/LabelChip';
 import { when } from './Commits';
 import { Select } from '../ui/Select';
+import { ownerHref, questHref } from '../paths';
+import { UserLink } from '../ui/Avatar';
 
 export const COLUMNS: [Column, string][] = [
   ['open', 'Open'],
@@ -19,7 +21,7 @@ const STATES: [string, string][] = [
   ['all', 'All'],
 ];
 
-export const questHref = (slug: string, n?: number | string) => `/p/${encodeURIComponent(slug)}/quests${n === undefined ? '' : `/${n}`}`;
+export { questHref };
 
 function QuestRow({ slug, q }: { slug: string; q: IssueSummary }) {
   return (
@@ -32,9 +34,18 @@ function QuestRow({ slug, q }: { slug: string; q: IssueSummary }) {
           <LabelChip key={l.id} label={l} />
         ))}
         <div className="commit-meta">
-          #{q.number} · opened by {q.author?.display_name ?? 'someone'} {when(q.created_at)}
+          #{q.number} · opened by <UserLink user={q.author} size={16} /> {when(q.created_at)}
           {q.milestone && ` · ${q.milestone.title}`}
-          {q.assignee ? ` · claimed by ${q.assignee.display_name}` : q.state === 'open' ? ' · unclaimed' : ''}
+          {q.assignee ? (
+            <>
+              {' '}
+              · claimed by <UserLink user={q.assignee} size={16} />
+            </>
+          ) : q.state === 'open' ? (
+            ' · unclaimed'
+          ) : (
+            ''
+          )}
         </div>
       </span>
       <span className="commit-meta">{q.state}</span>
@@ -80,7 +91,7 @@ export function QuestsPage() {
     <div className="repo-page">
       <div className="repo-head">
         <h1 className="mr-title">
-          <Link to={`/p/${encodeURIComponent(slug)}`}>{project.data?.name ?? slug}</Link> · Quests
+          <Link to={ownerHref(slug)}>{project.data?.name ?? slug}</Link> · Quests
         </h1>
         <nav className="repo-tabs" aria-label="View">
           <Link to={tabHref({ view: undefined })} className={`repo-tab ${view === 'list' ? 'active' : ''}`} aria-current={view === 'list' ? 'page' : undefined}>
@@ -168,7 +179,7 @@ export function QuestsPage() {
                         {q.labels.map((l) => (
                           <LabelChip key={l.id} label={l} />
                         ))}
-                        {q.assignee && <span> {q.assignee.display_name}</span>}
+                        {q.assignee && <UserLink user={q.assignee} size={16} />}
                       </div>
                       {q.bounty > 0 && <Gold amount={q.bounty} />}
                     </li>

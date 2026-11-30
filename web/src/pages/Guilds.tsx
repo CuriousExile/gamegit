@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router';
+
 import { api, type GuildMember } from '../api';
+import { UserLink } from '../ui/Avatar';
 
 function Member({ u, children }: { u: GuildMember; children: Map<number, GuildMember[]> }) {
   const reports = children.get(u.id) ?? [];
   return (
     <li className={reports.length ? 'guild-master' : undefined}>
-      <Link to={`/u/${encodeURIComponent(u.username)}`}>{u.display_name}</Link>
+      <UserLink user={u} />
       {reports.length > 0 && <Guild master={u} members={reports} children={children} />}
     </li>
   );
@@ -42,7 +43,7 @@ export function GuildsPage() {
         {masters.map((m) => (
           <section key={m.id} className="panel guild-banner" aria-label={`Guild master ${m.display_name}`}>
             <h2>
-              <Link to={`/u/${encodeURIComponent(m.username)}`}>{m.display_name}</Link>
+              <UserLink user={m} size={28} />
             </h2>
             <Guild master={m} members={children.get(m.id)!} children={children} />
           </section>
@@ -54,7 +55,7 @@ export function GuildsPage() {
           <ul className="guild" aria-label="Wanderers">
             {wanderers.map((w) => (
               <li key={w.id}>
-                <Link to={`/u/${encodeURIComponent(w.username)}`}>{w.display_name}</Link>
+                <UserLink user={w} />
               </li>
             ))}
           </ul>

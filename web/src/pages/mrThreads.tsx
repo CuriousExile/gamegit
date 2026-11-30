@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Comment, Mr, UserRef } from '../api';
 import { renderText } from '../text';
 import { when } from './Commits';
+import { UserLink } from '../ui/Avatar';
 
 /** Text box for a new comment or reply; optionally prefills a suggestion block. */
 export function Composer({
@@ -57,7 +58,11 @@ export function Composer({
 }
 
 function Author({ u }: { u: UserRef | null }) {
-  return <strong className="comment-author">{u?.display_name ?? 'Unknown'}</strong>;
+  return (
+    <strong className="comment-author">
+      <UserLink user={u} size={18} />
+    </strong>
+  );
 }
 
 export interface ThreadActions {
