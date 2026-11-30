@@ -7,6 +7,7 @@ pub mod issues;
 pub mod mrs;
 pub mod people;
 mod projects;
+mod purse;
 mod repos;
 mod session;
 mod settings;
@@ -147,6 +148,12 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/admin/users/{id}/manager", put(admin::set_manager))
         .route("/guilds", get(people::guilds))
+        .route("/me/purse", get(purse::purse))
+        .route("/users/{username}", get(people::profile))
+        .route(
+            "/projects/{slug}/repos/{name}/leaderboard",
+            get(people::leaderboard),
+        )
         .route("/shop/items", get(shop::items).post(shop::create_item))
         .route("/shop/items/{id}", patch(shop::update_item))
         .route("/shop/items/{id}/buy", post(shop::buy))
