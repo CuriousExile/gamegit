@@ -6,9 +6,10 @@ pub mod comments;
 pub mod issues;
 pub mod mrs;
 pub mod people;
+mod profile;
 mod projects;
 mod purse;
-mod repos;
+pub mod repos;
 mod session;
 mod settings;
 pub mod shop;
@@ -27,7 +28,14 @@ use crate::{error::ApiError, state::AppState};
 pub fn routes() -> Router<AppState> {
     let v1 = Router::new()
         .route("/session", post(session::login).delete(session::logout))
-        .route("/me", get(session::me))
+        .route("/me", get(session::me).patch(profile::update_me))
+        .route(
+            "/me/avatar",
+            put(profile::put_avatar).delete(profile::delete_avatar),
+        )
+        .route("/users/{username}/avatar", get(profile::avatar))
+        .route("/avatars", get(profile::avatars))
+        .route("/search", get(profile::search))
         .route("/tokens", get(tokens::list).post(tokens::create))
         .route("/tokens/{id}", delete(tokens::remove))
         .route("/projects", get(projects::list).post(projects::create))
@@ -180,6 +188,7 @@ pub struct UserDto {
     pub display_name: String,
     pub email: String,
     pub is_admin: bool,
+    pub bio: String,
 }
 
 impl From<User> for UserDto {
@@ -190,6 +199,7 @@ impl From<User> for UserDto {
             display_name: u.display_name,
             email: u.email,
             is_admin: u.is_admin,
+            bio: u.bio,
         }
     }
 }
