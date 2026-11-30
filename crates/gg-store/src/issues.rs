@@ -388,6 +388,10 @@ impl Store {
         if issue.state != IssueState::Closed {
             return Ok(false);
         }
+        // A quest a merge resolved (and paid) reopens only when that merge is reverted.
+        if issue.closed_by_mr_id.is_some() {
+            return Err(StoreError::Conflict("resolved".into()));
+        }
         sqlx::query(
             "UPDATE issues SET state = 'open', closed_at = NULL, closed_by_mr_id = NULL,
                 updated_at = now() WHERE id = $1",

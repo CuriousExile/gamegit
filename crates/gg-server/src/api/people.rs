@@ -69,7 +69,7 @@ pub struct ProfileDto {
 /// A player's public profile: level and XP, never gold or email (R17).
 pub async fn profile(
     State(st): State<AppState>,
-    CurrentUser(_me): CurrentUser,
+    CurrentUser(me): CurrentUser,
     Path(username): Path<String>,
 ) -> Result<Json<ProfileDto>, ApiError> {
     let u = st
@@ -87,7 +87,7 @@ pub async fn profile(
         xp_milli: xp,
         recent: st
             .store
-            .xp_recent(u.id, 20)
+            .xp_recent(u.id, me.id, me.is_admin, 20)
             .await?
             .into_iter()
             .map(|x| XpLineDto {

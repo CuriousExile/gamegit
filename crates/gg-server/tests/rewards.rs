@@ -232,3 +232,62 @@ async fn stale_approval_gets_no_review_xp(pool: PgPool) {
     assert_eq!(wallet(&s, &c.mia).await, 0);
     assert_eq!(wallet(&s, &c.carol).await, 1000);
 }
+
+/// Finding 2: a quest resolved by a merge reopens only through a revert.
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn reopen_resolved_quest_is_409(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (_c, _w) = quest_scenario(&s, 1000).await;
+    approve(&login(&s, "mia").await, 1).await;
+    assert_eq!(merge(&login(&s, "carol").await, 1).await.0, StatusCode::OK);
+    let alice = login(&s, "alice").await;
+    let i = issue(&alice, 1).await;
+    assert_eq!(i["can"]["reopen"], false);
+    let (st, e) = alice
+        .patch(&format!("{ISSUES}/1"), json!({"state": "open"}))
+        .await;
+    assert_eq!(st, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["error"]["code"], "resolved");
+    assert_eq!(issue(&alice, 1).await["state"], "closed");
+}
+
+/// Finding 3: a manager can't move their budget into their own wallet through a quest.
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn funder_cannot_pay_themself(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let c = cast(&s).await;
+    manages(&s, &s.alice, &c.carol).await;
+    give_budget(&s, &s.alice, 5000).await;
+    let alice = login(&s, "alice").await;
+    new_issue(&alice, "My own quest").await;
+    assert_eq!(fund(&alice, 1, 5000).await.0, StatusCode::OK);
+    let _w = push_branch(&s, "feature").await;
+    let mr = open_mr(&alice, "feature", "Closes #1").await;
+    assert_eq!(mr["quests"][0]["eligible"], false);
+    assert_eq!(mr["quests"][0]["reason"], "funded_by_author");
+    approve(&login(&s, "mia").await, 1).await;
+    let (st, res) = merge(&alice, 1).await;
+    assert_eq!(st, StatusCode::OK, "{res}");
+    assert_eq!(wallet(&s, &s.alice).await, 0);
+    assert_eq!(issue(&alice, 1).await["state"], "open");
+    assert_eq!(issue(&alice, 1).await["bounty"], 5000);
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn funder_reviewer_gets_no_share(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (c, _w) = quest_scenario(&s, 0).await;
+    // mia manages dave and funds the quest herself, then reviews it.
+    manages(&s, &c.mia, &c.dave).await;
+    give_budget(&s, &c.mia, 1000).await;
+    assert_eq!(
+        fund(&login(&s, "mia").await, 1, 1000).await.0,
+        StatusCode::OK
+    );
+    approve(&login(&s, "mia").await, 1).await;
+    let (st, res) = merge(&login(&s, "carol").await, 1).await;
+    assert_eq!(st, StatusCode::OK, "{res}");
+    assert_eq!(wallet(&s, &c.mia).await, 0, "no share of her own gold");
+    assert_eq!(wallet(&s, &c.carol).await, 1000);
+    assert!(xp(&s, &c.mia).await > 0, "review XP still counts");
+}

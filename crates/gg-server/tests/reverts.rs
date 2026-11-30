@@ -245,3 +245,56 @@ async fn reverted_by_mr_redone_scores_low(pool: PgPool) {
     let redo = final_total(&s, 3).await;
     assert!(redo * 4 <= first, "redo {redo} vs first {first}");
 }
+
+/// Finding 1: a trailer alone proves nothing; the commit must undo the original's code.
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn empty_trailer_commit_pushed_does_not_reverse(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (c, w, merge_oid) = merged_quest(&s, 1000).await;
+    let dir = w.path().join("w");
+    git_ok(
+        &dir,
+        &["fetch", "-q", &s.url("alice", ALICE_PW, URL_PATH), "main"],
+    )
+    .await;
+    git_ok(&dir, &["checkout", "-q", "-B", "main", "FETCH_HEAD"]).await;
+    git_ok(
+        &dir,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            &format!("x\n\nThis reverts commit {merge_oid}."),
+        ],
+    )
+    .await;
+    push(&s, &w, "main").await;
+    assert_eq!(count(&s, "SELECT count(*) FROM reversals").await, 0);
+    assert_eq!(wallet(&s, &c.carol).await, 900);
+    assert!(xp(&s, &c.carol).await > 0);
+}
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn empty_trailer_commit_in_mr_does_not_reverse(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let (c, w, merge_oid) = merged_quest(&s, 1000).await;
+    let dir = w.path().join("w");
+    git_ok(
+        &dir,
+        &["fetch", "-q", &s.url("alice", ALICE_PW, URL_PATH), "main"],
+    )
+    .await;
+    git_ok(&dir, &["checkout", "-q", "-B", "fake", "FETCH_HEAD"]).await;
+    commit_files(
+        &dir,
+        &[("notes.txt", b"hello\n")],
+        &format!("notes\n\nThis reverts commit {merge_oid}."),
+    )
+    .await;
+    push(&s, &w, "fake").await;
+    let res = merge_second(&s, "fake", "Notes").await;
+    assert_eq!(res["reverts"], json!([]));
+    assert_eq!(count(&s, "SELECT count(*) FROM reversals").await, 0);
+    assert_eq!(wallet(&s, &c.carol).await, 900);
+}

@@ -42,6 +42,7 @@ function errorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.code === 'insufficient_gold') return 'Your budget does not cover that.';
     if (e.code === 'claimed') return 'Someone else claimed this quest first.';
+    if (e.code === 'resolved') return 'A merge resolved this quest. It reopens only if that merge is reverted.';
     return e.message;
   }
   return String(e);

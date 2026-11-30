@@ -48,6 +48,45 @@ fn paths(report: &ScoreReport) -> BTreeSet<&str> {
         .collect()
 }
 
+/// The final report of merge request `id`, if it was scored.
+async fn original_report(st: &AppState, id: i64) -> Result<Option<ScoreReport>, ApiError> {
+    Ok(st
+        .store
+        .final_score(id)
+        .await?
+        .and_then(|s| s.report)
+        .and_then(|r| serde_json::from_value::<ScoreReport>(r).ok()))
+}
+
+/// Whether `candidate` undoes merge request `id` (R4).
+async fn undoes(st: &AppState, id: i64, candidate: &ScoreReport) -> Result<bool, ApiError> {
+    Ok(original_report(st, id)
+        .await?
+        .is_some_and(|o| gg_score::is_revert_of(&o, candidate)))
+}
+
+/// The scored change of a single pushed commit (against its first parent).
+async fn commit_report(
+    st: &AppState,
+    ctx: &RepoCtx,
+    c: &gg_backend::CommitInfo,
+    author: i64,
+) -> Option<ScoreReport> {
+    let parent = *c.parents.first()?;
+    let input = crate::mr::scoring::build_input(
+        st,
+        &ctx.dir,
+        ctx.repo.id,
+        author,
+        parent,
+        c.id,
+        Utc::now(),
+    )
+    .await
+    .ok()?;
+    crate::mr::scoring::run_scorer(input).await.ok()
+}
+
 /// Merge requests that `mr` (about to merge `base..head`, scored as `report`) reverts.
 pub async fn candidates_for_merge(
     st: &AppState,
@@ -62,7 +101,12 @@ pub async fn candidates_for_merge(
         .log(&ctx.dir, head, Some(base), None, 0, SCAN)
         .await?;
     let messages: Vec<String> = commits.into_iter().map(|c| c.message).collect();
+    let Some(report) = report else {
+        return Ok(Vec::new());
+    };
+    // A trailer only names the candidate; the change itself must undo it (finding 1).
     let mut out = BTreeSet::new();
+    let mut named = false;
     for oid in trailer_targets(&messages) {
         if let Some(id) = st
             .store
@@ -70,12 +114,13 @@ pub async fn candidates_for_merge(
             .await?
             && id != mr.id
         {
-            out.insert(id);
+            named = true;
+            if undoes(st, id, report).await? {
+                out.insert(id);
+            }
         }
     }
-    if out.is_empty()
-        && let Some(report) = report
-    {
+    if !named {
         let mine = paths(report);
         let since = Utc::now() - Duration::days(WINDOW_DAYS);
         for c in st
@@ -121,6 +166,22 @@ pub async fn on_push(st: &AppState, ctx: &RepoCtx, updates: &[RefUpdate]) {
                     .await;
                 match found {
                     Ok(Some(original)) => {
+                        // The commit must actually undo the original, not just say so.
+                        let author = st
+                            .store
+                            .mr_by_id(original)
+                            .await
+                            .ok()
+                            .flatten()
+                            .map_or(0, |m| m.author_id);
+                        let reverts = match commit_report(st, ctx, &c, author).await {
+                            Some(r) => undoes(st, original, &r).await.unwrap_or(false),
+                            None => false,
+                        };
+                        if !reverts {
+                            tracing::info!(mr = original, commit = %c.id, "revert trailer without a matching change: ignored");
+                            continue;
+                        }
                         match st
                             .store
                             .reverse_mr(original, None, Some(&c.id.to_string()))

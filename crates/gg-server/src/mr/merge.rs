@@ -199,24 +199,36 @@ pub async fn execute(
     let reverts =
         crate::game::revert::candidates_for_merge(st, ctx, &current, head, base, report.as_ref())
             .await?;
-    let settlement = match st
-        .store
-        .merge_mr_tx(gg_store::MergeRecord {
-            mr_id: mr.id,
-            merged_by: Some(merger.id),
-            method: method.as_str(),
-            merge_commit_oid: Some(&new.to_string()),
-            score: Some(fin),
-            history: &history,
-            shapes: &shapes,
-            rewards: Some(Rewards {
-                reviewers,
-                award_xp: reverts.is_empty(),
-                reverts,
-            }),
-        })
-        .await
-    {
+    let rewards = Rewards {
+        reviewers,
+        award_xp: reverts.is_empty(),
+        reverts,
+    };
+    let mut attempt = 0;
+    let settled = loop {
+        attempt += 1;
+        let r = st
+            .store
+            .merge_mr_tx(gg_store::MergeRecord {
+                mr_id: mr.id,
+                merged_by: Some(merger.id),
+                method: method.as_str(),
+                merge_commit_oid: Some(&new.to_string()),
+                score: Some(fin.clone()),
+                history: &history,
+                shapes: &shapes,
+                rewards: Some(rewards.clone()),
+            })
+            .await;
+        match r {
+            Err(e) if attempt < 3 && retryable(&e) => {
+                tracing::warn!(mr = mr.id, attempt, "retrying merge settlement: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(50 * attempt)).await;
+            }
+            other => break other,
+        }
+    };
+    let settlement = match settled {
         Ok(s) if s.merged => s,
         // R9: the ref moved but the merge was not recorded; a later push or reconcile marks
         // the MR merged by push, and its score is lost.
@@ -238,6 +250,18 @@ pub async fn execute(
         total_milli: total,
         settlement,
     })
+}
+
+/// Transient database failures worth retrying: the settlement is idempotent (it only acts on
+/// an open merge request), so a rolled-back attempt can run again.
+pub fn retryable(e: &gg_store::StoreError) -> bool {
+    match e {
+        gg_store::StoreError::Db(gg_store::sqlx::Error::PoolTimedOut) => true,
+        gg_store::StoreError::Db(gg_store::sqlx::Error::Database(d)) => {
+            matches!(d.code().as_deref(), Some("40P01") | Some("40001"))
+        }
+        _ => false,
+    }
 }
 
 /// The merge endpoint's work: lock, re-read, merge.
@@ -275,4 +299,21 @@ pub async fn merge_now(
         .await?
         .ok_or_else(ApiError::not_found)?;
     Ok((mr, res))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transient_store_errors_are_retried() {
+        assert!(retryable(&gg_store::StoreError::Db(
+            sqlx::Error::PoolTimedOut
+        )));
+        assert!(!retryable(&gg_store::StoreError::Invalid("x".into())));
+        assert!(!retryable(&gg_store::StoreError::Conflict("x".into())));
+        assert!(!retryable(&gg_store::StoreError::Db(
+            sqlx::Error::RowNotFound
+        )));
+    }
 }

@@ -156,8 +156,7 @@ impl Store {
         .await?)
     }
 
-    /// The merged, scored, not yet reversed merge request of `repo_id` whose merge commit or
-    /// head is `oid`, optionally only those that targeted `branch`.
+    /// The merged, scored merge request of `repo_id` whose merge commit is `oid`, optionally only those that targeted `branch`.
     pub async fn merged_mr_by_oid(
         &self,
         repo_id: i64,
@@ -166,7 +165,7 @@ impl Store {
     ) -> Result<Option<i64>> {
         Ok(sqlx::query_scalar(
             "SELECT m.id FROM merge_requests m
-             WHERE m.repo_id = $1 AND m.state = 'merged' AND (m.merge_commit_oid = $2 OR m.head_oid = $2)
+             WHERE m.repo_id = $1 AND m.state = 'merged' AND m.merge_commit_oid = $2
                AND ($3::TEXT IS NULL OR m.target_branch = $3)
                AND EXISTS (SELECT 1 FROM mr_scores s WHERE s.mr_id = m.id AND s.is_final)
              ORDER BY m.merged_at DESC LIMIT 1",

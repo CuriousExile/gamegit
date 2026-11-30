@@ -317,4 +317,10 @@ describe('score breakdown', () => {
     show();
     expect(await screen.findByText('Resolved by this merge.')).toBeInTheDocument();
   });
+
+  it('mr_page_explains_self_funded_quest', async () => {
+    server(mr({ quests: [{ number: 3, title: 'Own quest', state: 'open', bounty: 500, assignee: null, eligible: false, reason: 'funded_by_author' }] }));
+    show();
+    expect(await screen.findByText('The author put gold on this quest, so this merge request will not resolve it.')).toBeInTheDocument();
+  });
 });
