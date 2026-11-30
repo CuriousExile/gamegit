@@ -14,6 +14,7 @@ export function ProjectPage() {
   const { slug = '' } = useParams();
   const project = useQuery({ queryKey: ['project', slug], queryFn: () => api.project(slug) });
   const repos = useQuery({ queryKey: ['repos', slug], queryFn: () => api.repos(slug) });
+  const quests = useQuery({ queryKey: ['issues', slug, { state: 'open' }], queryFn: () => api.issues(slug, { state: 'open' }), enabled: !!project.data && project.data.role !== 'guest' });
   const [name, setName] = useState('');
   const qc = useQueryClient();
   const create = useMutation({
@@ -30,11 +31,14 @@ export function ProjectPage() {
       <Textured kind="wood" seedKey={`board:project:${slug}:back`} opts={{ dir: 'v', plank: 15, dark: true }} className="backboard">
         <Ribbon banner seedKey={`banner:${slug}`} className="board-banner">{p?.name ?? slug}</Ribbon>
         {p?.description && <p className="on-wood lead">{p.description}</p>}
-        {p && canManage(p.role) && (
-          <p className="on-wood">
-            <Link to={`/p/${encodeURIComponent(slug)}/settings`}>Review rules</Link>
-          </p>
-        )}
+        <p className="on-wood project-links">
+          {p && p.role !== 'guest' && (
+            <Link to={`/p/${encodeURIComponent(slug)}/quests`} className="text-btn primary">
+              <Sprite name="scroll" scale={2} /> Quests{quests.data ? ` (${quests.data.length >= 50 ? '50+' : quests.data.length} open)` : ''}
+            </Link>
+          )}
+          {p && canManage(p.role) && <Link to={`/p/${encodeURIComponent(slug)}/settings`}>Project settings</Link>}
+        </p>
         <h2 className="on-wood section-title">Repositories</h2>
         <div className="notes">
           {repos.data?.map((r) => (

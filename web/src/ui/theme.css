@@ -302,3 +302,43 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .settings-form legend { padding: 0 6px; }
 .settings-form .field-block { color: var(--light); }
 .new-mr input { font: 15px var(--serif); }
+
+/* Quests (milestone 5). Label colours: dark background + light text, each pair ≥ 4.5:1. */
+:root {
+  --label-ember-bg: #7a2410; --label-ember-fg: #ffe6dc;
+  --label-moss-bg: #23502c; --label-moss-fg: #e2f7e4;
+  --label-sky-bg: #1c4a72; --label-sky-fg: #e1f0ff;
+  --label-gold-bg: #6b4c08; --label-gold-fg: #fff3cf;
+  --label-rose-bg: #6e1f45; --label-rose-fg: #ffe3f1;
+  --label-violet-bg: #4a2a78; --label-violet-fg: #efe4ff;
+  --label-slate-bg: #34404c; --label-slate-fg: #eef3f7;
+  --label-sand-bg: #5c4a2e; --label-sand-fg: #fbf0dc;
+}
+.label-chip { display: inline-block; font: bold 12px var(--serif); padding: 1px 8px; margin: 0 4px 0 0; border: 1px solid #0a0502; vertical-align: middle; }
+.label-ember { background: var(--label-ember-bg); color: var(--label-ember-fg); }
+.label-moss { background: var(--label-moss-bg); color: var(--label-moss-fg); }
+.label-sky { background: var(--label-sky-bg); color: var(--label-sky-fg); }
+.label-gold { background: var(--label-gold-bg); color: var(--label-gold-fg); }
+.label-rose { background: var(--label-rose-bg); color: var(--label-rose-fg); }
+.label-violet { background: var(--label-violet-bg); color: var(--label-violet-fg); }
+.label-slate { background: var(--label-slate-bg); color: var(--label-slate-fg); }
+.label-sand { background: var(--label-sand-bg); color: var(--label-sand-fg); }
+.gold { display: inline-flex; align-items: center; gap: 6px; font: bold 14px var(--serif); color: #f6dc8a; white-space: nowrap; }
+.gold-negative { color: #ffc2b4; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.filter-label { color: var(--light); text-shadow: var(--ol); font-size: 14px; }
+.board-columns { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .board-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.board-column h2 { margin: 0 0 10px; font-size: 17px; color: #f0e4cc; }
+.quest-card { background: #1d1813; border: 1px solid #3a3028; padding: 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.quest-card a, .quest-ref a, .panel a { color: var(--gold); }
+.timeline { margin-top: 6px; }
+.timeline .event { padding: 6px 0; border-bottom: 1px solid #2c241c; }
+.bounty-amount { font-size: 18px; margin: 0 0 6px; }
+.quest-ref { padding: 6px 0; border-bottom: 1px solid #2c241c; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.quest-ref .commit-meta { width: 100%; }
+.reverted-note { color: #ffd9cf; background: #3a1616; padding: 6px 10px; margin: 0 0 8px; }
+.state-open { color: #b6f0c4; }
+.state-closed { color: #d0c6b8; }
+.project-links { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.settings-section { margin-top: 20px; }

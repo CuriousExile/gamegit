@@ -270,4 +270,38 @@ describe('score breakdown', () => {
     );
     expect(screen.getByText('Final (scorer v1)')).toBeInTheDocument();
   });
+
+  it('mr_page_shows_ineligible_reason', async () => {
+    server(
+      mr({
+        quests: [
+          { number: 1, title: 'Slay the dragon', state: 'open', bounty: 1000, assignee: bob, eligible: false, reason: 'claimed_by_other' },
+          { number: 2, title: 'Feed the cat', state: 'open', bounty: 50, assignee: null, eligible: true, reason: null },
+        ],
+      }),
+    );
+    show();
+    expect(await screen.findByText('Claimed by Bob: this merge request will not resolve it.')).toBeInTheDocument();
+    expect(screen.getByText('Merging pays 50 gold.')).toBeInTheDocument();
+  });
+
+  it('mr_page_shows_rewards_after_merge', async () => {
+    server(
+      mr({
+        state: 'merged',
+        merge_method: 'merge',
+        rewards: {
+          xp: [{ user: alice, xp_milli: 12_000 }, { user: bob, xp_milli: 1_200 }],
+          payouts: [{ issue_number: 1, legs: [{ user: alice, gold: 900 }, { user: bob, gold: 100 }] }],
+          reverted: { by_mr: 2, commit: null },
+        },
+      }),
+    );
+    show();
+    const panel = await screen.findByRole('region', { name: 'Rewards' });
+    expect(within(panel).getByText('Alice: +12 XP')).toBeInTheDocument();
+    expect(within(panel).getByText('Bob: +1.2 XP')).toBeInTheDocument();
+    expect(within(panel).getByText('Alice: 900 gold')).toBeInTheDocument();
+    expect(screen.getByText(/Reverted by !2: its XP and gold were taken back./)).toBeInTheDocument();
+  });
 });
