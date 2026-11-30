@@ -11,7 +11,7 @@ import { rod, wood, woodbtn, woodframe } from './wood';
 export { fitting } from './metal';
 export { Px } from './px';
 export { seedFrom } from './rng';
-export { sprite, type SpriteName } from './sprites';
+export { iconPx, PALETTE_12, PALETTE_NAMES, sprite, type SpriteName } from './sprites';
 
 /** CSS pixels per art pixel. */
 export const ART_PX = 3;

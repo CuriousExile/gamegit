@@ -4,7 +4,7 @@ import { api, qs } from '../api';
 import { usePlainMode } from '../settings';
 import { Ribbon } from '../ui/Ribbon';
 
-export type RepoTab = 'code' | 'commits' | 'mrs';
+export type RepoTab = 'code' | 'commits' | 'mrs' | 'leaderboard';
 
 /** `/p/<slug>/r/<name>/<page>?rev=…&path=…` with every value encoded. */
 export function repoHref(slug: string, name: string, page: string, params: Record<string, string | number | undefined> = {}) {
@@ -35,6 +35,7 @@ export function RepoHeader({
     ['code', 'Code', repoHref(slug, name, 'tree', { rev })],
     ['commits', 'Commits', repoHref(slug, name, 'commits', { rev })],
     ['mrs', 'Merge requests', repoHref(slug, name, 'mrs')],
+    ['leaderboard', 'Leaderboard', repoHref(slug, name, 'leaderboard')],
   ];
   return (
     <div className="repo-head">

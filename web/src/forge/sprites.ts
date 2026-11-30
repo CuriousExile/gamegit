@@ -95,3 +95,38 @@ export function sprite(name: SpriteName, flip = false): Px {
   out.outlineOut(SPRITE_OUTLINE);
   return out;
 }
+
+/** Shop icon palette (R16): `.` is transparent, `0`-`9`, `a`, `b` index these colours. */
+export const PALETTE_12: [string, string][] = [
+  ['0', '#0a0502'],
+  ['1', '#f4efe2'],
+  ['2', '#8c8f96'],
+  ['3', '#6b3f1c'],
+  ['4', '#c9a06a'],
+  ['5', '#c0301e'],
+  ['6', '#e8892a'],
+  ['7', '#f3c75a'],
+  ['8', '#3f9a3c'],
+  ['9', '#2f6bbf'],
+  ['a', '#7b3fb0'],
+  ['b', '#e07aa8'],
+];
+export const PALETTE_NAMES: Record<string, string> = {
+  '0': 'black', '1': 'white', '2': 'grey', '3': 'brown', '4': 'tan', '5': 'red',
+  '6': 'orange', '7': 'yellow', '8': 'green', '9': 'blue', a: 'purple', b: 'pink',
+};
+
+/** A 12 × 12 shop icon grid as a bitmap with the usual dark outline. */
+export function iconPx(rows: string[]): Px {
+  const pal = Object.fromEntries(PALETTE_12);
+  const src = new Px(12, 12);
+  rows.slice(0, 12).forEach((row, y) => [...row.slice(0, 12)].forEach((ch, x) => pal[ch] && src.set(x, y, hex(pal[ch]))));
+  const out = new Px(14, 14);
+  for (let y = 0; y < 12; y++)
+    for (let x = 0; x < 12; x++) {
+      const i = (y * 12 + x) * 4;
+      if (src.data[i + 3]) out.set(x + 1, y + 1, [src.data[i], src.data[i + 1], src.data[i + 2]]);
+    }
+  out.outlineOut(SPRITE_OUTLINE);
+  return out;
+}

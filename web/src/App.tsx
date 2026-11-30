@@ -19,6 +19,12 @@ import { QuestsPage } from './pages/Quests';
 import { RepoPage } from './pages/Repo';
 import { RepoCodePage } from './pages/RepoCode';
 import { TokensPage } from './pages/Tokens';
+import { AdminShopPage } from './pages/AdminShop';
+import { LeaderboardPage } from './pages/Leaderboard';
+import { ProfilePage } from './pages/Profile';
+import { PursePage } from './pages/Purse';
+import { ShopPage } from './pages/Shop';
+import { HeaderStats } from './ui/HeaderStats';
 import { Button } from './ui/Button';
 import { Plaque } from './ui/Plaque';
 import { Sprite } from './ui/Sprite';
@@ -72,10 +78,14 @@ function Shell() {
         </div>
         <nav className="beam-nav" aria-label="Main">
           <Plaque to="/" label="Projects" end />
+          <Plaque to="/shop" label="Shop" />
+          <Plaque to="/purse" label="Purse" />
           <Plaque to="/tokens" label="Tokens" />
+          {me.data?.is_admin && <Plaque to="/admin/shop" label="Admin" />}
         </nav>
         <div className="beam-user">
           <span className="on-wood">{me.data?.display_name}</span>
+          {me.data && <HeaderStats username={me.data.username} />}
           <Button variant="wood" onClick={() => logout.mutate()} seedKey="logout">
             Leave
           </Button>
@@ -99,6 +109,11 @@ function Shell() {
           <Route path="/p/:slug/quests/new" element={<NewQuestPage />} />
           <Route path="/p/:slug/quests/:number" element={<QuestPage />} />
           <Route path="/tokens" element={<TokensPage />} />
+          <Route path="/purse" element={<PursePage />} />
+          <Route path="/shop" element={<ShopPage />} />
+          <Route path="/admin/shop" element={<AdminShopPage />} />
+          <Route path="/u/:username" element={<ProfilePage />} />
+          <Route path="/p/:slug/r/:name/leaderboard" element={<LeaderboardPage />} />
           <Route path="*" element={<p className="on-stone">Lost in the dungeon. <a href="/">Back to the hall</a></p>} />
         </Routes>
       </main>
