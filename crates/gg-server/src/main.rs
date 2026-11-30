@@ -146,7 +146,7 @@ async fn main() -> anyhow::Result<()> {
                 },
         } => {
             let cfg = config::Config::load(&config)?;
-            gg_server::slug::validate(&username.to_lowercase())
+            gg_server::slug::validate_owner(&username.to_lowercase())
                 .map_err(|e| anyhow::anyhow!(e.message))?;
             let store = gg_store::Store::connect(&cfg.database_url).await?;
             store.migrate().await?;

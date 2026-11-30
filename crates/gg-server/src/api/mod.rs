@@ -80,7 +80,12 @@ pub fn routes() -> Router<AppState> {
             "/projects/{slug}/repos",
             get(repos::list).post(repos::create),
         )
-        .route("/projects/{slug}/repos/{name}", get(repos::show))
+        .route(
+            "/projects/{slug}/repos/{name}",
+            get(repos::show).patch(repos::update),
+        )
+        .route("/repos", get(repos::all))
+        .route("/owners/{name}", get(repos::owner))
         .route(
             "/projects/{slug}/repos/{name}/branches",
             get(code::branches),
@@ -193,6 +198,8 @@ pub struct ProjectDto {
     #[serde(serialize_with = "ser_role")]
     pub role: Role,
     pub created_at: DateTime<Utc>,
+    /// `team` or `user`.
+    pub kind: String,
 }
 
 impl ProjectDto {
@@ -203,6 +210,7 @@ impl ProjectDto {
             description: p.description,
             role,
             created_at: p.created_at,
+            kind: p.kind,
         }
     }
 }
@@ -228,6 +236,39 @@ pub async fn project_access(
         st.store.member_role(p.id, user.id).await?
     };
     role.map(|r| (p, r)).ok_or_else(ApiError::not_found)
+}
+
+/// Effective role of `user` on repository `name` of project `slug` for reading: members
+/// (Reporter or above), admins, and everyone on public repositories (as Guest).
+/// Unknown or unreadable repositories are 404.
+pub async fn repo_read_access(
+    st: &AppState,
+    user: &User,
+    slug: &str,
+    name: &str,
+) -> Result<(Project, gg_store::Repository, Role), ApiError> {
+    let p = st
+        .store
+        .project_by_slug(slug)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let r = st
+        .store
+        .repo_by_name(p.id, name)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let member = if user.is_admin {
+        Some(Role::Owner)
+    } else {
+        st.store.member_role(p.id, user.id).await?
+    };
+    match member {
+        Some(role) if role >= Role::Reporter || r.is_public() => Ok((p, r, role)),
+        None if r.is_public() => Ok((p, r, Role::Guest)),
+        // Members below Reporter (guests) know the project exists.
+        Some(_) => Err(ApiError::forbidden("requires reporter role")),
+        None => Err(ApiError::not_found()),
+    }
 }
 
 pub fn require(role: Role, needed: Role) -> Result<(), ApiError> {

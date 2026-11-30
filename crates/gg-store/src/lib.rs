@@ -115,6 +115,7 @@ pub struct User {
     pub is_admin: bool,
     pub created_at: DateTime<Utc>,
     pub manager_id: Option<i64>,
+    pub bio: String,
 }
 
 #[derive(Debug, Clone)]
@@ -134,6 +135,9 @@ pub struct Project {
     pub description: String,
     pub created_by: i64,
     pub created_at: DateTime<Utc>,
+    /// `team` or `user` (a person's own namespace).
+    pub kind: String,
+    pub owner_user_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -143,6 +147,15 @@ pub struct Repository {
     pub name: String,
     pub default_branch: String,
     pub created_at: DateTime<Utc>,
+    /// `private` (members only) or `public` (every signed-in user may read).
+    pub visibility: String,
+    pub description: String,
+}
+
+impl Repository {
+    pub fn is_public(&self) -> bool {
+        self.visibility == "public"
+    }
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]

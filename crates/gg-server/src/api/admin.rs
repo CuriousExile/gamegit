@@ -32,7 +32,19 @@ pub async fn create_user(
     if !me.is_admin {
         return Err(ApiError::forbidden("administrators only"));
     }
-    slug::validate(&req.username.to_lowercase())?;
+    slug::validate_owner(&req.username.to_lowercase())?;
+    if st
+        .store
+        .project_by_slug(&req.username.to_lowercase())
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "taken",
+            "a user or team already uses that name",
+        ));
+    }
     if req.password.chars().count() < 8 {
         return Err(ApiError::bad_request(
             "password must be at least 8 characters",

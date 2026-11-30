@@ -41,7 +41,7 @@ pub async fn create(
     CurrentUser(u): CurrentUser,
     Json(req): Json<CreateReq>,
 ) -> Result<(StatusCode, Json<ProjectDto>), ApiError> {
-    slug::validate(&req.slug)?;
+    slug::validate_owner(&req.slug)?;
     let name = req.name.trim();
     if name.is_empty() || name.len() > 100 {
         return Err(ApiError::bad_request("name must be 1-100 characters"));

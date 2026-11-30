@@ -8,12 +8,11 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset, TimeZone};
 use gg_backend::{CommitInfo, EntryKind, Signature};
-use gg_store::Role;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::CurrentUser,
-    code::{Capped, RepoCtx, parse_oid, read_capped, repo_ctx, resolve_rev, validate_path},
+    code::{Capped, RepoCtx, parse_oid, read_capped, repo_ctx_read, resolve_rev, validate_path},
     error::ApiError,
     state::AppState,
     textdiff::{DiffSet, diff_commits, is_binary},
@@ -120,7 +119,7 @@ pub async fn branches(
     CurrentUser(u): CurrentUser,
     Path((slug, name)): Path<(String, String)>,
 ) -> Result<Json<Vec<BranchDto>>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let refs = st.git.list_refs(&ctx.dir).await?;
     Ok(Json(
         refs.into_iter()
@@ -160,7 +159,7 @@ pub async fn tree(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<RevPath>,
 ) -> Result<Json<TreeDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let (commit, item) = locate(&st, &ctx, &q, EntryKind::Tree).await?;
     let mut entries = st.git.read_tree(&ctx.dir, item.oid).await?;
     entries.sort_by(|a, b| {
@@ -189,7 +188,7 @@ pub async fn blob(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<RevPath>,
 ) -> Result<Json<BlobDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let (_, item) = locate(&st, &ctx, &q, EntryKind::Blob).await?;
     let dto = match read_capped(st.git.as_ref(), &ctx.dir, item.oid, MAX_BLOB_TEXT as u64).await? {
         Capped::TooLarge(size) => BlobDto {
@@ -222,7 +221,7 @@ pub async fn raw(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<RevPath>,
 ) -> Result<Response, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let (_, item) = locate(&st, &ctx, &q, EntryKind::Blob).await?;
     let data = match read_capped(st.git.as_ref(), &ctx.dir, item.oid, MAX_RAW).await? {
         Capped::Data(d) => d,
@@ -290,7 +289,7 @@ pub async fn commits(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<RevPath>,
 ) -> Result<Json<LogDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let path = validate_path(&q.path)?;
     let commit = resolve_rev(&st, &ctx, q.rev.as_deref()).await?;
     let skip = q.page.saturating_mul(PAGE);
@@ -324,7 +323,7 @@ pub async fn commit(
     CurrentUser(u): CurrentUser,
     Path((slug, name, oid)): Path<(String, String, String)>,
 ) -> Result<Json<CommitDetail>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let id = parse_oid(&oid)?;
     let c = st.git.read_commit(&ctx.dir, id).await?;
     let diff = diff_commits(st.git.as_ref(), &ctx.dir, c.parents.first().copied(), id).await?;
@@ -355,7 +354,7 @@ pub async fn compare(
     Path((slug, name)): Path<(String, String)>,
     Query(q): Query<CompareQ>,
 ) -> Result<Json<CompareDto>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let base = resolve_rev(&st, &ctx, Some(&q.base)).await?;
     let head = resolve_rev(&st, &ctx, Some(&q.head)).await?;
     let mb = st.git.merge_base(&ctx.dir, base, head).await?;

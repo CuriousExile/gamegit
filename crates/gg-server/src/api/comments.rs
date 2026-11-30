@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::mrs::{MrDto, UserRef, Users, dto, load, mr_diff};
 use crate::{
     auth::CurrentUser,
-    code::{RepoCtx, repo_ctx, validate_path},
+    code::{RepoCtx, repo_ctx, repo_ctx_read, validate_path},
     error::ApiError,
     mr::{self, apply_lines, branch_ref, oid, parse_suggestion},
     state::AppState,
@@ -157,7 +157,7 @@ pub async fn list(
     CurrentUser(u): CurrentUser,
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<Vec<CommentDto>>, ApiError> {
-    let ctx = repo_ctx(&st, &u, &slug, &name, Role::Reporter).await?;
+    let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let m = load(&st, &ctx, &number).await?;
     let (mut users, mut blobs) = (Users::default(), Blobs::default());
     let mut out = Vec::new();

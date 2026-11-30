@@ -1,6 +1,7 @@
 use crate::{Project, Result, Role, Store};
 
-const COLS: &str = "p.id, p.slug, p.name, p.description, p.created_by, p.created_at";
+pub(crate) const COLS: &str =
+    "p.id, p.slug, p.name, p.description, p.created_by, p.created_at, p.kind, p.owner_user_id";
 
 impl Store {
     pub async fn create_project(
@@ -13,7 +14,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let p = sqlx::query_as::<_, Project>(
             "INSERT INTO projects (slug, name, description, created_by) VALUES ($1,$2,$3,$4)
-             RETURNING id, slug, name, description, created_by, created_at",
+             RETURNING id, slug, name, description, created_by, created_at, kind, owner_user_id",
         )
         .bind(slug)
         .bind(name)
@@ -30,6 +31,16 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(p)
+    }
+
+    /// The personal namespace of `user_id`.
+    pub async fn personal_project(&self, user_id: i64) -> Result<Option<Project>> {
+        Ok(sqlx::query_as::<_, Project>(&format!(
+            "SELECT {COLS} FROM projects p WHERE p.owner_user_id = $1"
+        ))
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     pub async fn project_by_id(&self, id: i64) -> Result<Option<Project>> {
@@ -52,11 +63,14 @@ impl Store {
 
     pub async fn projects_for_user(&self, user_id: i64, is_admin: bool) -> Result<Vec<Project>> {
         let q = if is_admin {
-            format!("SELECT {COLS} FROM projects p WHERE $1::BIGINT IS NOT NULL ORDER BY p.slug")
+            format!(
+                "SELECT {COLS} FROM projects p WHERE $1::BIGINT IS NOT NULL AND p.kind = 'team'
+                 ORDER BY p.slug"
+            )
         } else {
             format!(
                 "SELECT {COLS} FROM projects p JOIN project_members m ON m.project_id = p.id
-                 WHERE m.user_id = $1 ORDER BY p.slug"
+                 WHERE m.user_id = $1 AND p.kind = 'team' ORDER BY p.slug"
             )
         };
         Ok(sqlx::query_as::<_, Project>(&q)
@@ -155,6 +169,124 @@ mod tests {
             Role::Owner > Role::Maintainer
                 && Role::Developer > Role::Reporter
                 && Role::Reporter > Role::Guest
+        );
+    }
+}
+
+#[cfg(test)]
+mod people_tests {
+    use crate::*;
+    use sqlx::PgPool;
+
+    #[sqlx::test]
+    async fn new_user_gets_a_personal_namespace(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "Alice").await;
+        let p = store.personal_project(a.id).await.unwrap().unwrap();
+        assert_eq!(p.slug, "alice");
+        assert_eq!(p.kind, "user");
+        assert_eq!(p.owner_user_id, Some(a.id));
+        assert_eq!(
+            store.member_role(p.id, a.id).await.unwrap(),
+            Some(Role::Owner)
+        );
+        // Team listings leave personal namespaces out.
+        assert!(
+            store
+                .projects_for_user(a.id, false)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            store
+                .projects_for_user(a.id, true)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[sqlx::test]
+    async fn personal_slug_yields_to_an_existing_team(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "alice").await;
+        store
+            .create_project("guild", "Guild", "", a.id)
+            .await
+            .unwrap();
+        let g = testutil::user(&store, "guild").await;
+        let p = store.personal_project(g.id).await.unwrap().unwrap();
+        assert_eq!(p.slug, format!("guild-{}", g.id));
+        // A team cannot take a person's name.
+        let err = store
+            .create_project("alice", "A", "", a.id)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict(_)), "{err:?}");
+    }
+
+    #[sqlx::test]
+    async fn readable_repos_respect_visibility_and_membership(pool: PgPool) {
+        let store = Store::from_pool(pool);
+        let a = testutil::user(&store, "alice").await;
+        let b = testutil::user(&store, "bob").await;
+        let c = testutil::user(&store, "carol").await;
+        let team = store
+            .create_project("guild", "Guild", "", a.id)
+            .await
+            .unwrap();
+        store.create_repo(team.id, "castle").await.unwrap();
+        let bp = store.personal_project(b.id).await.unwrap().unwrap();
+        store
+            .create_repo_with(bp.id, "open", "public", "an open repo")
+            .await
+            .unwrap();
+        store
+            .create_repo_with(bp.id, "secret", "private", "")
+            .await
+            .unwrap();
+        let names = |v: Vec<(Project, Repository)>| {
+            v.into_iter()
+                .map(|(p, r)| format!("{}/{}", p.slug, r.name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(store.readable_repos(c.id, false, None).await.unwrap()),
+            ["bob/open"]
+        );
+        assert_eq!(
+            names(store.readable_repos(b.id, false, None).await.unwrap()),
+            ["bob/open", "bob/secret"]
+        );
+        assert_eq!(
+            names(
+                store
+                    .readable_repos(a.id, false, Some(bp.id))
+                    .await
+                    .unwrap()
+            ),
+            ["bob/open"]
+        );
+        assert_eq!(
+            names(store.readable_repos(c.id, true, None).await.unwrap()).len(),
+            3
+        );
+        let r = store.repo_by_name(bp.id, "open").await.unwrap().unwrap();
+        assert_eq!(
+            (r.visibility.as_str(), r.description.as_str()),
+            ("public", "an open repo")
+        );
+        store
+            .set_repo_meta(r.id, "private", "now closed")
+            .await
+            .unwrap();
+        assert!(
+            store
+                .readable_repos(c.id, false, None)
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 }
