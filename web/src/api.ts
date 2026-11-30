@@ -336,6 +336,56 @@ export interface Purse {
   entries: PurseEntry[];
 }
 
+export interface Level {
+  level: number;
+  rank: string;
+  floor: number;
+  next: number | null;
+}
+export interface XpLine {
+  kind: 'author' | 'review' | 'reversal';
+  xp_milli: number;
+  earned_at: string;
+  project: string | null;
+  repo: string | null;
+  mr_number: number | null;
+  mr_title: string | null;
+}
+export interface Profile {
+  user: UserRef;
+  level: Level;
+  xp_milli: number;
+  recent: XpLine[];
+  manager: UserRef | null;
+  reports: UserRef[];
+}
+export interface BoardRow {
+  rank: number;
+  user: UserRef | null;
+  xp_milli: number;
+  level: Level;
+}
+export interface ShopItem {
+  id: number;
+  name: string;
+  description: string;
+  icon: string[];
+  price: number;
+  stock: number | null;
+  per_user_limit: number | null;
+  active: boolean;
+}
+export type ShopItemInput = Omit<ShopItem, 'id'>;
+export interface PurchaseDto {
+  id: number;
+  item: { id: number; name: string; icon: string[] } | null;
+  user: UserRef | null;
+  price: number;
+  state: 'pending' | 'fulfilled' | 'refunded';
+  created_at: string;
+  decided_at: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -434,6 +484,15 @@ export const api = {
   updateMilestone: (slug: string, m: Milestone) => call<Milestone>('PATCH', `/projects/${enc(slug)}/milestones/${m.id}`, m),
   members: (slug: string) => call<Member[]>('GET', `/projects/${enc(slug)}/members`),
   purse: (before?: number) => call<Purse>('GET', `/me/purse${qs({ before })}`),
+  profile: (username: string) => call<Profile>('GET', `/users/${enc(username)}`),
+  leaderboard: (slug: string, name: string, window: 'all' | '30d') => call<BoardRow[]>('GET', `${repoPath(slug, name)}/leaderboard${qs({ window })}`),
+  shopItems: () => call<ShopItem[]>('GET', '/shop/items'),
+  createItem: (it: ShopItemInput) => call<ShopItem>('POST', '/shop/items', it),
+  updateItem: (id: number, it: Partial<ShopItemInput>) => call<ShopItem>('PATCH', `/shop/items/${id}`, it),
+  buy: (id: number) => call<PurchaseDto>('POST', `/shop/items/${id}/buy`, {}),
+  purchases: (all = false, state?: string) => call<PurchaseDto[]>('GET', `/shop/purchases${qs({ all: all ? 1 : undefined, state })}`),
+  fulfil: (id: number) => call<PurchaseDto>('POST', `/shop/purchases/${id}/fulfil`, {}),
+  refund: (id: number) => call<PurchaseDto>('POST', `/shop/purchases/${id}/refund`, {}),
   tokens: () => call<Token[]>('GET', '/tokens'),
   createToken: (name: string) => call<{ id: number; name: string; token: string }>('POST', '/tokens', { name }),
   deleteToken: (id: number) => call<void>('DELETE', `/tokens/${id}`),

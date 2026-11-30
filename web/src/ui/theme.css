@@ -342,3 +342,33 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .state-closed { color: #d0c6b8; }
 .project-links { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .settings-section { margin-top: 20px; }
+
+/* Purse, shop, profiles, leaderboards (milestone 5). */
+.game-page { max-width: 1200px; margin: 0 auto; width: 100%; }
+.purse-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.ledger-table { width: 100%; border-collapse: collapse; font: 14px var(--serif); color: var(--code-fg); }
+.ledger-table th { text-align: left; color: #f0e4cc; border-bottom: 2px solid #3a3028; padding: 6px 8px; }
+.ledger-table td { border-top: 1px solid #2c241c; padding: 6px 8px; vertical-align: top; }
+.ledger-table .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+.shop-item { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.shop-item h3 { margin: 4px 0 0; }
+.shop-item p { margin: 0; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(5, 3, 2, 0.72); display: grid; place-items: center; z-index: 200; }
+.modal { width: min(440px, 92vw); }
+.item-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; }
+@media (max-width: 900px) { .item-form { grid-template-columns: 1fr; } }
+.icon-editor { display: flex; flex-direction: column; gap: 10px; }
+.icon-palette { display: flex; flex-wrap: wrap; gap: 4px; max-width: 420px; }
+.swatch { display: inline-flex; align-items: center; gap: 4px; background: #1d1813; color: var(--code-fg); border: 2px solid #3a3028; font: 12px var(--serif); padding: 2px 6px; }
+.swatch.active { border-color: var(--gold); color: #fff6dc; }
+.swatch-chip { width: 14px; height: 14px; border: 1px solid #000; display: inline-block; }
+.swatch-empty { background: repeating-conic-gradient(#555 0 25%, #222 0 50%) 0 0 / 8px 8px; }
+.icon-grid { display: grid; grid-template-columns: repeat(12, 24px); gap: 1px; background: #3a3028; width: max-content; border: 1px solid #3a3028; }
+.icon-cell { width: 24px; height: 24px; border: none; padding: 0; background: repeating-conic-gradient(#2a2420 0 25%, #1a1612 0 50%) 0 0 / 12px 12px; }
+.icon-cell:focus-visible { outline: 3px solid var(--gold); outline-offset: -1px; z-index: 1; }
+.level-badge { font: bold 13px var(--serif); padding: 3px 10px; background: #1d2533; color: #f3e2b0; border: 2px solid #0a0502; text-decoration: none; white-space: nowrap; }
+.header-stats { display: inline-flex; gap: 12px; align-items: center; }
+.header-gold { text-decoration: none; background: #1d1813; padding: 3px 10px; border: 2px solid #0a0502; }
+.vial { height: 22px; background: #0e0c0a; border: 2px solid #5a4630; max-width: 520px; }
+.vial-fill { height: 100%; background: linear-gradient(#7fe0a0, #2f8a52); }
