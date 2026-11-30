@@ -62,6 +62,11 @@ pub struct ProfileDto {
     recent: Vec<XpLineDto>,
     manager: Option<UserRef>,
     reports: Vec<UserRef>,
+    bio: String,
+    /// Milliseconds timestamp of the avatar, or null when the user has none.
+    avatar_version: Option<i64>,
+    /// Repositories in the user's own namespace that the viewer may read.
+    repos: Vec<super::repos::RepoDto>,
 }
 
 /// A player's public profile: level and XP, never gold or email (R17).
@@ -106,6 +111,22 @@ pub async fn profile(
             .iter()
             .map(UserRef::from)
             .collect(),
+        bio: u.bio.clone(),
+        avatar_version: st
+            .store
+            .avatar(u.id)
+            .await?
+            .map(|a| a.updated_at.timestamp_millis()),
+        repos: match st.store.personal_project(u.id).await? {
+            Some(p) => st
+                .store
+                .readable_repos(me.id, me.is_admin, Some(p.id))
+                .await?
+                .into_iter()
+                .map(|(p, r)| super::repos::dto(&st, &p, r))
+                .collect(),
+            None => Vec::new(),
+        },
         user: UserRef::from(&u),
     }))
 }

@@ -310,6 +310,8 @@ pub mod ledger;
 mod merge_requests;
 pub use merge_requests::{MergeRecord, MergeSettlement, Payout, Rewards};
 mod activity;
+mod profile;
+pub use profile::{Avatar, MrHit, QuestHit};
 mod org;
 mod projects;
 mod ref_log;
