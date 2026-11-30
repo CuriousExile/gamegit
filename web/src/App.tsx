@@ -26,10 +26,10 @@ import { PursePage } from './pages/Purse';
 import { ShopPage } from './pages/Shop';
 import { HeaderStats } from './ui/HeaderStats';
 import { MainNav } from './ui/MainNav';
+import { Logo } from './ui/Logo';
 import { AdminUsersPage } from './pages/AdminUsers';
 import { GuildsPage } from './pages/Guilds';
 import { Button } from './ui/Button';
-import { Sprite } from './ui/Sprite';
 import { Textured } from './ui/Textured';
 
 /** Global chrome: pixel sword cursor and brass/rope scrollbars. */
@@ -75,9 +75,7 @@ function Shell() {
   return (
     <>
       <Textured as="header" kind="wood" seedKey="beam" opts={{ plank: 8, nails: true, dark: true, lift: -0.18 }} className="beam">
-        <div className="logo">
-          <Sprite name="sword" scale={3} /> Gamegit
-        </div>
+        <Logo />
         <MainNav isAdmin={!!me.data?.is_admin} />
         <div className="beam-user">
           <span className="on-wood">{me.data?.display_name}</span>
