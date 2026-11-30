@@ -271,7 +271,7 @@ function Overview({ slug, name, mr, comments, me }: { slug: string; name: string
         <RewardsPanel mr={mr} />
         <QuestsPanel mr={mr} slug={slug} />
         <Approvals mr={mr} meId={me?.id} slug={slug} name={name} />
-        <MergeWidget mr={mr} slug={slug} name={name} />
+        {mr.can.merge && <MergeWidget mr={mr} slug={slug} name={name} />}
       </aside>
     </div>
   );

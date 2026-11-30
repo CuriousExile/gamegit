@@ -56,19 +56,36 @@ impl Store {
         is_admin: bool,
         project: Option<i64>,
     ) -> Result<Vec<(crate::Project, Repository)>> {
+        self.repos_where(viewer, is_admin, project, false).await
+    }
+
+    /// Repositories of the projects `viewer` belongs to (any role above guest).
+    pub async fn member_repos(&self, viewer: i64) -> Result<Vec<(crate::Project, Repository)>> {
+        self.repos_where(viewer, false, None, true).await
+    }
+
+    async fn repos_where(
+        &self,
+        viewer: i64,
+        is_admin: bool,
+        project: Option<i64>,
+        member_only: bool,
+    ) -> Result<Vec<(crate::Project, Repository)>> {
         let rows = sqlx::query(&format!(
             "SELECT {pcols}, r.id AS r_id, r.project_id, r.name AS r_name, r.default_branch,
                     r.created_at AS r_created_at, r.visibility, r.description AS r_description
              FROM repositories r JOIN projects p ON p.id = r.project_id
              WHERE ($3::BIGINT IS NULL OR p.id = $3)
-               AND ($2 OR r.visibility = 'public'
-                    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $1))
+               AND ($2 OR (NOT $4 AND r.visibility = 'public')
+                    OR EXISTS (SELECT 1 FROM project_members m
+                               WHERE m.project_id = p.id AND m.user_id = $1 AND m.role <> 'guest'))
              ORDER BY p.slug, r.name",
             pcols = crate::projects::COLS
         ))
         .bind(viewer)
         .bind(is_admin)
         .bind(project)
+        .bind(member_only)
         .fetch_all(&self.pool)
         .await?;
         use sqlx::Row;

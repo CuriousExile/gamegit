@@ -189,19 +189,14 @@ pub async fn all(
     CurrentUser(u): CurrentUser,
     Query(q): Query<AllQuery>,
 ) -> Result<Json<Vec<RepoDto>>, ApiError> {
-    let member_only = q.scope.as_deref() == Some("member");
-    let rows = st
-        .store
-        .readable_repos(u.id, u.is_admin && !member_only, None)
-        .await?;
-    let mut out = Vec::new();
-    for (p, r) in rows {
-        if member_only && st.store.member_role(p.id, u.id).await?.is_none() {
-            continue;
-        }
-        out.push(dto(&st, &p, r));
-    }
-    Ok(Json(out))
+    let rows = if q.scope.as_deref() == Some("member") {
+        st.store.member_repos(u.id).await?
+    } else {
+        st.store.readable_repos(u.id, u.is_admin, None).await?
+    };
+    Ok(Json(
+        rows.into_iter().map(|(p, r)| dto(&st, &p, r)).collect(),
+    ))
 }
 
 #[derive(Serialize)]

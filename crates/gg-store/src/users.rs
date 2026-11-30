@@ -5,7 +5,8 @@ pub(crate) const COLS: &str =
 
 impl Store {
     /// Creates the user and their personal namespace (slug `lower(username)`, or
-    /// `<username>-<id>` when a team already holds that name).
+    /// `<username>-<id>` when the name is reserved or a team already holds it). The namespace
+    /// needs no approvals: its only member cannot approve their own merge requests.
     pub async fn create_user(&self, u: NewUser) -> Result<User> {
         let mut tx = self.pool.begin().await?;
         let user = sqlx::query_as::<_, User>(&format!(
@@ -19,10 +20,8 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let project: (i64,) = sqlx::query_as(
-            "INSERT INTO projects (slug, name, description, created_by, kind, owner_user_id)
-             SELECT CASE WHEN EXISTS (SELECT 1 FROM projects WHERE slug = lower($1))
-                         THEN lower($1) || '-' || $3 ELSE lower($1) END,
-                    $2, '', $3, 'user', $3
+            "INSERT INTO projects (slug, name, description, created_by, kind, owner_user_id, required_approvals)
+             VALUES (gamegit_personal_slug($1, $3), $2, '', $3, 'user', $3, 0)
              RETURNING id",
         )
         .bind(&user.username)

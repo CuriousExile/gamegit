@@ -47,7 +47,11 @@ export function OwnerPage() {
         </div>
         <div className="owner-actions">
           {d.role && d.role !== 'guest' && <Link to={questHref(slug)} className="text-btn">Quests</Link>}
-          {d.kind === 'team' && manage && <Link to={teamSettingsHref(slug)} className="text-btn">Team settings</Link>}
+          {manage && (
+            <Link to={teamSettingsHref(slug)} className="text-btn">
+              {d.kind === 'team' ? 'Team settings' : 'Settings'}
+            </Link>
+          )}
           {manage && (
             <Link to={`/new?owner=${encodeURIComponent(slug)}`} className="text-btn primary">
               New repository

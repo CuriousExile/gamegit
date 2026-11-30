@@ -171,7 +171,8 @@ impl Store {
             "SELECT p.slug AS project, i.number, i.title, i.state FROM issues i
              JOIN projects p ON p.id = i.project_id
              WHERE i.title ILIKE $1
-               AND ($3 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = $2))
+               AND ($3 OR EXISTS (SELECT 1 FROM project_members m
+                                WHERE m.project_id = p.id AND m.user_id = $2 AND m.role <> 'guest'))
              ORDER BY (i.state = 'open') DESC, i.created_at DESC LIMIT $4",
         )
         .bind(like(q))
@@ -195,7 +196,8 @@ impl Store {
              JOIN repositories r ON r.id = m.repo_id JOIN projects p ON p.id = r.project_id
              WHERE m.title ILIKE $1
                AND ($3 OR r.visibility = 'public'
-                    OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = p.id AND pm.user_id = $2))
+                    OR EXISTS (SELECT 1 FROM project_members pm
+                         WHERE pm.project_id = p.id AND pm.user_id = $2 AND pm.role <> 'guest'))
              ORDER BY (m.state = 'open') DESC, m.created_at DESC LIMIT $4",
         )
         .bind(like(q))

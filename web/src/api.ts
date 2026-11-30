@@ -7,6 +7,8 @@ export interface User {
   email: string;
   is_admin: boolean;
   bio?: string;
+  /** My own namespace's slug (from GET /me). */
+  namespace?: string;
 }
 export type Role = 'owner' | 'maintainer' | 'developer' | 'reporter' | 'guest';
 export interface Project {

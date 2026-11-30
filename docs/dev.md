@@ -32,7 +32,7 @@ createdb gamegit                                 # once
 (cd web && npm run build)                        # UI is embedded into the binary at compile time
 cargo run -p gg-server -- migrate --config gamegit.toml
 cargo run -p gg-server -- admin create-user --config gamegit.toml \
-    --username admin --email admin@example.test --password 'change-me-please' --admin
+    --username root --email root@example.test --password 'change-me-please' --admin
 cargo run -p gg-server -- serve --config gamegit.toml
 ```
 
