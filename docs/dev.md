@@ -197,7 +197,7 @@ see `slug::RESERVED`). Old `/p/<slug>/r/<repo>/…` web links redirect.
 | `GET /avatars` | anyone | `[{username, version}]` for everyone with a picture (cache busting) |
 | `GET /users/{u}` | anyone | profile: level, XP, guild, bio, avatar version, readable repositories |
 | `GET /users/{u}/contributions?to=YYYY-MM-DD` | anyone | 53 weeks of commit counts (from a Sunday), total, readable repositories committed to |
-| `GET /search?q=` | anyone | up to 8 each of users (no emails), teams, readable repositories, quests in my projects, readable merge requests |
+| `GET /search?q=` | anyone | up to 8 each of users (no emails), teams, readable repositories (names starting with `q` first), quests in my projects, readable merge requests; all filtered and limited in PostgreSQL |
 
 ### Behaviour operators should know
 

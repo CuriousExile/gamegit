@@ -134,3 +134,36 @@ async fn search_finds_only_what_you_may_see(pool: PgPool) {
     assert_eq!(r["users"], json!([]));
     assert_eq!(bob.get("/search?q=").await.0, StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn repository_search_runs_in_the_database_and_ranks_prefixes_first(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let alice = login(&s, "alice").await;
+    for (name, desc) in [
+        ("a-dragon", ""),
+        ("dragon-lair", ""),
+        ("keep", "where the Dragon sleeps"),
+        ("moat", ""),
+    ] {
+        alice
+            .post(
+                "/projects/alice/repos",
+                json!({"name": name, "visibility": "public", "description": desc}),
+            )
+            .await;
+    }
+    let bob = login(&s, "bob").await;
+    let (_, r) = bob.get("/search?q=dragon").await;
+    let names: Vec<&str> = r["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["dragon-lair", "a-dragon", "keep"]);
+    let (_, r) = bob.get("/search?q=alice/mo").await;
+    assert_eq!(r["repos"][0]["name"], "moat");
+    // Wildcards stay literal for repositories too.
+    let (_, r) = bob.get("/search?q=_").await;
+    assert_eq!(r["repos"].as_array().unwrap().len(), 0, "{r}");
+}

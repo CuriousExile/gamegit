@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::{Project, Repository, Result, Store, User};
+use crate::{Project, Result, Store, User};
 
 /// A stored avatar.
 pub struct Avatar {
@@ -28,17 +28,25 @@ pub struct MrHit {
     pub state: String,
 }
 
-/// `%q%` for ILIKE with the wildcards in `q` taken literally.
-fn like(q: &str) -> String {
-    let mut s = String::from("%");
+fn escape_like(q: &str) -> String {
+    let mut s = String::new();
     for c in q.chars() {
         if matches!(c, '%' | '_' | '\\') {
             s.push('\\');
         }
         s.push(c);
     }
-    s.push('%');
     s
+}
+
+/// `%q%` for ILIKE with the wildcards in `q` taken literally.
+pub(crate) fn like(q: &str) -> String {
+    format!("%{}%", escape_like(q))
+}
+
+/// `q%` for ILIKE with the wildcards in `q` taken literally.
+pub(crate) fn like_prefix(q: &str) -> String {
+    format!("{}%", escape_like(q))
 }
 
 impl Store {
@@ -135,28 +143,6 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)
-    }
-
-    /// Readable repositories whose name or description matches.
-    pub async fn search_repos(
-        &self,
-        viewer: i64,
-        viewer_admin: bool,
-        q: &str,
-        limit: usize,
-    ) -> Result<Vec<(Project, Repository)>> {
-        let needle = q.to_lowercase();
-        Ok(self
-            .readable_repos(viewer, viewer_admin, None)
-            .await?
-            .into_iter()
-            .filter(|(p, r)| {
-                r.name.to_lowercase().contains(&needle)
-                    || r.description.to_lowercase().contains(&needle)
-                    || format!("{}/{}", p.slug, r.name).contains(&needle)
-            })
-            .take(limit)
-            .collect())
     }
 
     /// Quests in projects the viewer belongs to (or all, for admins).

@@ -221,7 +221,7 @@ pub async fn search(
             .collect(),
         repos: st
             .store
-            .search_repos(u.id, u.is_admin, q, HITS as usize)
+            .search_repos(u.id, u.is_admin, q, HITS)
             .await?
             .into_iter()
             .map(|(p, r)| super::repos::dto(&st, &p, r))
