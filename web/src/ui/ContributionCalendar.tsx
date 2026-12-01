@@ -7,6 +7,12 @@ const LEFT = 30;
 const TOP = 18;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+/** The viewer's calendar day (local time) as YYYY-MM-DD: where the calendar ends. */
+export function localDay(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 /** Day `i` after the UTC date `from` (YYYY-MM-DD) as YYYY-MM-DD. */
 function addDays(from: string, i: number): string {
   const d = new Date(`${from}T00:00:00Z`);

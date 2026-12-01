@@ -204,7 +204,9 @@ see `slug::RESERVED`). Old `/p/<slug>/r/<repo>/…` web links redirect.
 - **Commit activity** is indexed from branch updates (pushes and merges, ≤ 5000 commits per
   ref) and, once per repository, from existing branches at startup (`activity_indexed`).
   Commits count for the user whose email matches the author email (case-insensitive) when
-  read, so history pushed before an account existed counts once it does.
+  read, so history pushed before an account existed counts once it does. Each commit counts
+  on the author's own day (git stores the author's UTC offset), and the calendar ends on the
+  viewer's local day (the web app sends `to`). Migration 0010 re-indexes older UTC days.
 - **Counts include private repositories** as bare numbers (like GitHub); their names only
   appear to people who may read them.
 - **Existing repositories stay private** after the upgrade; the web form defaults new ones to

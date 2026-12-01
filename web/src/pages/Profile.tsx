@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router';
 import { api, type XpLine } from '../api';
 import { mrHref, repoHref } from '../paths';
 import { Avatar, UserLink } from '../ui/Avatar';
-import { ContributionCalendar } from '../ui/ContributionCalendar';
+import { ContributionCalendar, localDay } from '../ui/ContributionCalendar';
 import { fmtXp } from '../ui/Gold';
 import { LevelBadge } from '../ui/LevelBadge';
 import { RepoCard } from './Owner';
@@ -35,7 +35,7 @@ export function ProfilePage() {
   const { username = '' } = useParams();
   const q = useQuery({ queryKey: ['profile', username], queryFn: () => api.profile(username) });
   const me = useQuery({ queryKey: ['me'], queryFn: api.me, retry: false });
-  const contrib = useQuery({ queryKey: ['contributions', username], queryFn: () => api.contributions(username), retry: false });
+  const contrib = useQuery({ queryKey: ['contributions', username], queryFn: () => api.contributions(username, localDay(new Date())), retry: false });
   if (q.error) return <p className="on-stone" role="alert">{(q.error as Error).message}</p>;
   const p = q.data;
   if (!p) return null;

@@ -86,3 +86,51 @@ async fn backfill_indexes_existing_history_once(pool: PgPool) {
     let (_, c) = alice.get("/users/alice/contributions?to=2026-11-30").await;
     assert_eq!(c["total"], 2);
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn commits_count_on_the_authors_own_day(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let w = tmp.path().join("w");
+    work_repo(&w).await;
+    // 00:30 in Berlin on the 6th is still the 5th in UTC; 23:30 in New York on the 6th is the 7th in UTC.
+    for (date, file) in [
+        ("2026-11-06T00:30:00+02:00", "a"),
+        ("2026-11-06T23:30:00-05:00", "b"),
+    ] {
+        std::fs::write(w.join(file), date).unwrap();
+        git_ok(&w, &["add", "."]).await;
+        git_ok(
+            &w,
+            &[
+                "-c",
+                "user.email=alice@example.test",
+                "commit",
+                "-q",
+                "-m",
+                file,
+                "--date",
+                date,
+            ],
+        )
+        .await;
+    }
+    git_ok(
+        &w,
+        &[
+            "push",
+            "-q",
+            &s.url("alice", ALICE_PW, "guild/castle.git"),
+            "main",
+        ],
+    )
+    .await;
+    let (_, c) = login(&s, "alice")
+        .await
+        .get("/users/alice/contributions?to=2026-11-30")
+        .await;
+    assert_eq!(
+        c["days"],
+        serde_json::json!([{"day": "2026-11-06", "count": 2}])
+    );
+}

@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 
 use crate::{Project, Repository, Result, Store};
 
-/// One indexed commit: id, author email, author day (UTC).
+/// One indexed commit: id, author email, and the day on the author's own clock.
 pub struct CommitSeen {
     pub oid: String,
     pub email: String,
