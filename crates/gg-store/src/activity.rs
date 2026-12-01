@@ -54,29 +54,40 @@ impl Store {
         .await?)
     }
 
-    /// Repositories `user_id` committed to that `viewer` may read, most commits first.
+    /// Repositories `user_id` committed to that `viewer` may read, most commits first
+    /// (joined and filtered by the database).
     pub async fn contributed_repos(
         &self,
         user_id: i64,
         viewer: i64,
         viewer_admin: bool,
     ) -> Result<Vec<(Project, Repository, i64)>> {
-        let mine: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT c.repo_id, count(*) FROM contributions c JOIN users u ON lower(u.email) = lower(c.author_email)
-             WHERE u.id = $1 GROUP BY c.repo_id",
-        )
+        let rows = sqlx::query(&format!(
+            "WITH mine AS (
+                 SELECT c.repo_id, count(*) AS commits FROM contributions c
+                 JOIN users u ON lower(u.email) = lower(c.author_email)
+                 WHERE u.id = $2 GROUP BY c.repo_id)
+             SELECT {pcols}, {rcols}, mine.commits
+             FROM mine JOIN repositories r ON r.id = mine.repo_id JOIN projects p ON p.id = r.project_id
+             WHERE $3 OR r.visibility = 'public' OR {member}
+             ORDER BY mine.commits DESC, p.slug, r.name",
+            pcols = crate::projects::COLS,
+            rcols = crate::repos::REPO_COLS_AS,
+            member = crate::repos::MEMBER_OF_P,
+        ))
+        .bind(viewer)
         .bind(user_id)
+        .bind(viewer_admin)
         .fetch_all(&self.pool)
         .await?;
-        let counts: std::collections::HashMap<i64, i64> = mine.into_iter().collect();
-        let mut out: Vec<(Project, Repository, i64)> = self
-            .readable_repos(viewer, viewer_admin, None)
-            .await?
-            .into_iter()
-            .filter_map(|(p, r)| counts.get(&r.id).map(|n| (p, r, *n)))
-            .collect();
-        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.slug.cmp(&b.0.slug)));
-        Ok(out)
+        use sqlx::Row;
+        rows.iter()
+            .map(|row| {
+                let (p, r) = crate::repos::project_repo_row(row)?;
+                Ok((p, r, row.try_get::<i64, _>("commits")?))
+            })
+            .collect::<std::result::Result<Vec<_>, sqlx::Error>>()
+            .map_err(Into::into)
     }
 
     /// Repositories whose history has not been indexed yet.
