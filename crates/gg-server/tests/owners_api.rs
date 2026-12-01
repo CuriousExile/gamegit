@@ -254,3 +254,51 @@ async fn outsiders_do_not_see_member_only_quests_on_public_merge_requests(pool: 
     assert_eq!(theirs["quests"], json!([]));
     assert!(!theirs.to_string().contains("drawbridge"));
 }
+
+#[sqlx::test(migrations = "../gg-store/migrations")]
+async fn outsiders_never_start_scoring_jobs(pool: PgPool) {
+    let s = TestServer::start(pool).await;
+    let p = s.store.project_by_slug("guild").await.unwrap().unwrap();
+    let r = s.store.repo_by_name(p.id, "castle").await.unwrap().unwrap();
+    s.store.set_repo_meta(r.id, "public", "").await.unwrap();
+    let alice = login(&s, "alice").await;
+    let _w = push_branch(&s, "feature").await;
+    let mr = open_mr(&alice, "feature", "").await;
+    let n = mr["number"].as_i64().unwrap();
+    let rows = || async {
+        let (c,): (i64,) = sqlx::query_as("SELECT count(*) FROM mr_scores")
+            .fetch_one(&s.store.pool)
+            .await
+            .unwrap();
+        c
+    };
+    // Let the scoring job from opening finish, then forget its result.
+    for _ in 0..50 {
+        let (_, sc) = alice
+            .get(&format!("/projects/guild/repos/castle/mrs/{n}/score"))
+            .await;
+        if sc["status"] != "pending" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    sqlx::query("DELETE FROM mr_scores")
+        .execute(&s.store.pool)
+        .await
+        .unwrap();
+
+    let bob = login(&s, "bob").await;
+    let path = format!("/projects/guild/repos/castle/mrs/{n}/score");
+    let (st, sc) = bob.get(&path).await;
+    assert_eq!(st, StatusCode::OK, "{sc}");
+    assert_eq!(sc["status"], "none");
+    bob.get(&format!("/projects/guild/repos/castle/mrs/{n}"))
+        .await;
+    bob.get("/projects/guild/repos/castle/mrs").await;
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    assert_eq!(rows().await, 0, "a guest's request started a scoring job");
+
+    // A member's request still scores it.
+    let (_, sc) = alice.get(&path).await;
+    assert_eq!(sc["status"], "pending");
+}
