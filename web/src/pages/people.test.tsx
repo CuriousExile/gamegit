@@ -92,3 +92,34 @@ describe('settings', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
   });
 });
+
+describe('calendar end date', () => {
+  it('is the viewer’s local day', async () => {
+    const { localDay } = await import('../ui/ContributionCalendar');
+    // Built from local fields, so this is 00:30 on 1 December wherever the test runs.
+    expect(localDay(new Date(2026, 11, 1, 0, 30))).toBe('2026-12-01');
+    expect(localDay(new Date(2026, 0, 9, 23, 59))).toBe('2026-01-09');
+  });
+
+  it('the profile asks for the year ending today, locally', async () => {
+    const { localDay } = await import('../ui/ContributionCalendar');
+    const { ProfilePage } = await import('./Profile');
+    const { Route, Routes } = await import('react-router');
+    const fetch = mockApi({
+      '/users/alice': { user: { id: 1, username: 'alice', display_name: 'Alice' }, level: { level: 1, rank: 'Apprentice', floor: 0, next: 100 }, xp_milli: 0, recent: [], manager: null, reports: [], bio: '', avatar_version: null, repos: [] },
+      '/users/alice/contributions': { from: '2025-11-30', to: '2026-11-30', total: 0, days: [], repos: [] },
+      '/me': { id: 1, username: 'alice', display_name: 'Alice', email: 'a@x', is_admin: false },
+      '/avatars': [],
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/u/alice']}>
+          <Routes>
+            <Route path="/u/:username" element={<ProfilePage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(fetch.mock.calls.map(([u]) => String(u))).toContain(`/api/v1/users/alice/contributions?to=${localDay(new Date())}`));
+  });
+});

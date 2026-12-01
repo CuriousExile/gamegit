@@ -1,5 +1,6 @@
 //! Commit activity for contribution calendars: pushes and merges are indexed as they happen,
-//! existing history once at startup.
+//! existing history once at startup. A commit counts on the day it was made where its author
+//! was (git records the author's UTC offset), like GitHub.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use gg_backend::{CommitInfo, ObjectId, RefUpdate};
@@ -10,8 +11,10 @@ use crate::{code::RepoCtx, state::AppState};
 /// Commits indexed per pushed ref (and per branch in the backfill).
 pub const MAX_COMMITS: usize = 5000;
 
+/// The calendar day of the commit on the author's own clock (their recorded UTC offset).
 fn seen(c: &CommitInfo) -> CommitSeen {
-    let day: NaiveDate = DateTime::<Utc>::from_timestamp(c.author.time, 0)
+    let local = c.author.time + i64::from(c.author.offset_minutes) * 60;
+    let day: NaiveDate = DateTime::<Utc>::from_timestamp(local, 0)
         .unwrap_or_default()
         .date_naive();
     CommitSeen {

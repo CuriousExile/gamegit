@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { api } from '../api';
 import { ownerHref, repoHref, userHref } from '../paths';
 import { Avatar } from '../ui/Avatar';
-import { ContributionCalendar } from '../ui/ContributionCalendar';
+import { ContributionCalendar, localDay } from '../ui/ContributionCalendar';
 import { fmtXp } from '../ui/Gold';
 import { LevelBadge } from '../ui/LevelBadge';
 import { RecentXp } from './Profile';
@@ -15,7 +15,7 @@ export function DashboardPage() {
   const username = me.data?.username ?? '';
   const repos = useQuery({ queryKey: ['repos', 'member'], queryFn: () => api.allRepos('member') });
   const teams = useQuery({ queryKey: ['projects'], queryFn: api.projects });
-  const contrib = useQuery({ queryKey: ['contributions', username], queryFn: () => api.contributions(username), enabled: !!username });
+  const contrib = useQuery({ queryKey: ['contributions', username], queryFn: () => api.contributions(username, localDay(new Date())), enabled: !!username });
   const profile = useQuery({ queryKey: ['profile', username], queryFn: () => api.profile(username), enabled: !!username });
   const [filter, setFilter] = useState('');
   const shown = (repos.data ?? []).filter((r) => `${r.owner}/${r.name}`.includes(filter.toLowerCase()));

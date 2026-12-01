@@ -178,7 +178,7 @@ pub async fn leaderboard(
 
 #[derive(Deserialize)]
 pub struct ContribQ {
-    /// Last day shown (YYYY-MM-DD, default today UTC).
+    /// Last day shown (YYYY-MM-DD); the web app sends the viewer's local day. Default: today in UTC.
     to: Option<String>,
 }
 
