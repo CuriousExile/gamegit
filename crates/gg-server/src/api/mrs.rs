@@ -356,7 +356,10 @@ pub async fn list(
     Query(q): Query<ListQ>,
 ) -> Result<Json<Vec<MrSummary>>, ApiError> {
     let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
-    mr::reconcile(&st, &ctx).await?;
+    // Re-checking branches can queue scoring work: members only.
+    if ctx.role >= Role::Reporter {
+        mr::reconcile(&st, &ctx).await?;
+    }
     let state = match q.state.as_deref().unwrap_or("open") {
         "open" => Some(MrState::Open),
         "closed" => Some(MrState::Closed),
@@ -421,7 +424,10 @@ pub async fn show(
     Path((slug, name, number)): Path<(String, String, String)>,
 ) -> Result<Json<MrDto>, ApiError> {
     let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
-    mr::reconcile(&st, &ctx).await?;
+    // Re-checking branches can queue scoring work: members only.
+    if ctx.role >= Role::Reporter {
+        mr::reconcile(&st, &ctx).await?;
+    }
     let m = load(&st, &ctx, &number).await?;
     Ok(Json(dto(&st, &ctx, m, &u).await?))
 }
@@ -578,7 +584,13 @@ impl From<gg_store::ScoreRow> for ScoreDto {
 }
 
 /// The merge request's score: final once merged, otherwise the preview for the current head.
-pub async fn current_score(st: &AppState, m: &MergeRequest) -> Result<ScoreDto, ApiError> {
+/// The merge request's current score. Only `may_start` callers (members) queue a scoring job
+/// when none is stored or a pending one died; guests on public repositories just read.
+pub async fn current_score(
+    st: &AppState,
+    m: &MergeRequest,
+    may_start: bool,
+) -> Result<ScoreDto, ApiError> {
     let none = |status: &str| ScoreDto {
         status: status.into(),
         scorer_version: Some(gg_score::SCORER_VERSION as i32),
@@ -612,17 +624,19 @@ pub async fn current_score(st: &AppState, m: &MergeRequest) -> Result<ScoreDto, 
             {
                 Some(r) => {
                     // A job that died (restart, error) leaves its row pending: retry it.
-                    if r.status == "pending"
+                    if may_start
+                        && r.status == "pending"
                         && chrono::Utc::now() - r.created_at > chrono::Duration::minutes(2)
                     {
                         st.scoring.enqueue(m.id);
                     }
                     Ok(r.into())
                 }
-                None => {
+                None if may_start => {
                     st.scoring.enqueue(m.id);
                     Ok(none("pending"))
                 }
+                None => Ok(none("none")),
             }
         }
     }
@@ -635,7 +649,9 @@ pub async fn score(
 ) -> Result<Json<ScoreDto>, ApiError> {
     let ctx = repo_ctx_read(&st, &u, &slug, &name).await?;
     let m = load(&st, &ctx, &number).await?;
-    Ok(Json(current_score(&st, &m).await?))
+    Ok(Json(
+        current_score(&st, &m, ctx.role >= Role::Reporter).await?,
+    ))
 }
 
 #[derive(Deserialize)]
