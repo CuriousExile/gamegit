@@ -1,4 +1,4 @@
-//! Regression tests for the milestone 3 review findings (hostile input, scale, integrity).
+//! Regression tests for hostile input, scale and integrity.
 
 use std::io::Write;
 use std::time::Instant;

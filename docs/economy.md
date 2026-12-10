@@ -59,5 +59,4 @@ only when a revert takes back gold that was already spent.
 There is no way to grant gold or XP by hand, and no way to change a score.
 
 Org chart changes, shop item changes, fulfilments, refunds, cancelled quests and unassigned
-claims are also written to the `audit_events` table (an audit view comes with the enterprise
-milestone).
+claims are also written to the `audit_events` table. There is no audit view in the UI yet.

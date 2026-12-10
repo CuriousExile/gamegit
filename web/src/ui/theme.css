@@ -150,7 +150,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 
 /* ---------- code surfaces: clean, readable, roomy ---------- */
 .repo-page { margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
-/* Code and review pages use the whole width (spec §9: code gets the dominant area). */
+/* Code and review pages use the whole width (docs/design.md, UI: code gets the dominant area). */
 .main:has(.repo-page) { max-width: none; padding: 28px 24px; }
 .crumbs { padding: 0; }
 .repo-ribbon { width: max-content; min-width: 260px; font-size: 18px; font-weight: bold; }
@@ -305,7 +305,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .settings-form .field-block { color: var(--light); }
 .new-mr input { font: 15px var(--sans); }
 
-/* Quests (milestone 5). Label colours: dark background + light text, each pair ≥ 4.5:1. */
+/* Quests. Label colours: dark background + light text, each pair ≥ 4.5:1. */
 :root {
   --label-ember-bg: #7a2410; --label-ember-fg: #ffe6dc;
   --label-moss-bg: #23502c; --label-moss-fg: #e2f7e4;
@@ -345,7 +345,7 @@ a, button, [role='menuitem'] { cursor: var(--cursor, pointer), pointer; }
 .project-links { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .settings-section { margin-top: 20px; }
 
-/* Purse, shop, profiles, leaderboards (milestone 5). */
+/* Purse, shop, profiles, leaderboards. */
 .game-page { max-width: 1200px; margin: 0 auto; width: 100%; }
 .purse-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
 .ledger-table { width: 100%; border-collapse: collapse; font: 14px var(--sans); color: var(--code-fg); }
