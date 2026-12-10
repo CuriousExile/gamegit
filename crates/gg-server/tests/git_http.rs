@@ -427,7 +427,7 @@ async fn concurrent_pushes_credit_each_pusher_only_with_own_refs(pool: PgPool) {
 }
 }
 
-// ---- Conformance scenarios (spec §4.1), each run against both backends ----
+// ---- Conformance scenarios (docs/design.md, Git), each run against both backends ----
 
 /// Pushes `main` of a fresh work repo; returns (tmp, work dir, url).
 async fn pushed(s: &TestServer) -> (tempfile::TempDir, std::path::PathBuf, String) {
