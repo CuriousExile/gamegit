@@ -35,7 +35,7 @@ export function usePref<T extends string>(key: string, fallback: T): [T, (v: T) 
   return [value ?? fallback, set];
 }
 
-/** Plain mode: code surfaces without textures or frames (spec §9). */
+/** Plain mode: code surfaces without textures or frames (docs/design.md, UI). */
 export function usePlainMode(): [boolean, (v: boolean) => void] {
   const [v, set] = usePref<'0' | '1'>('gg.plainMode', '0');
   return [v === '1', useCallback((on: boolean) => set(on ? '1' : '0'), [set])];

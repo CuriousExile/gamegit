@@ -74,8 +74,8 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const ZERO_OID: &str = "0000000000000000000000000000000000000000";
 const GITLINK_MODE: &str = "160000";
 
-/// Read access to trees and diffs, used by `gamegit score`. Milestone 4 lifts
-/// these into `GitBackend`. `repo` may be a bare or a non-bare repository.
+/// Read access to trees and diffs, used by `gamegit score`. `repo` may be a bare
+/// or a non-bare repository.
 impl GitCliBackend {
     fn at(&self, repo: &Path) -> Command {
         let mut c = self.cmd(None);

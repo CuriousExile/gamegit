@@ -1,4 +1,4 @@
-//! Audit events for admin, permission and economy actions (UI in milestone 7).
+//! Audit events for admin, permission and economy actions (no UI yet).
 
 use sqlx::PgConnection;
 
